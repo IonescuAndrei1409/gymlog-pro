@@ -98,7 +98,7 @@ TEMA_TPI/
 ├── screenshots_prezentare/ capture.js (Playwright, 7 capturi) + deck/ (generatorul prezentării)
 ├── README.md
 ├── PREZENTARE_NOTE.md      notițe pentru slide-uri
-└── GymLog_Pro_Prezentare_TPI_v3.pptx   prezentarea (17 slide-uri, cu note pentru vorbitor)
+└── GymLog_Pro_Prezentare_TPI_v3.pptx   prezentarea (12 slide-uri + bibliografie, cu note pentru vorbitor)
 ```
 
 Ordinea scripturilor contează: `data → storage → stats → charts → firebase-config → auth-sync → app`.
