@@ -11,7 +11,7 @@
  *
  * La o versiune nouă a aplicației, crește VERSION ca telefoanele să o preia.
  * ===================================================================== */
-const VERSION = 'gymlog-v2';
+const VERSION = 'gymlog-v3';
 const FONTS = 'gymlog-fonts';
 
 const APP_SHELL = [
@@ -22,9 +22,14 @@ const APP_SHELL = [
   './js/storage.js',
   './js/stats.js',
   './js/charts.js',
+  './js/firebase-config.js',
+  './js/auth-sync.js',
   './js/app.js',
   './js/vendor/chart.umd.min.js',
   './js/vendor/tailwind-browser.js',
+  './js/vendor/firebase-app-compat.js',
+  './js/vendor/firebase-auth-compat.js',
+  './js/vendor/firebase-firestore-compat.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -37,6 +42,9 @@ const APP_SHELL = [
 const CDN_TO_LOCAL = {
   'https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js': './js/vendor/tailwind-browser.js',
   'https://cdn.jsdelivr.net/npm/chart.js@4.6.1/dist/chart.umd.min.js': './js/vendor/chart.umd.min.js',
+  'https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js': './js/vendor/firebase-app-compat.js',
+  'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth-compat.js': './js/vendor/firebase-auth-compat.js',
+  'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-compat.js': './js/vendor/firebase-firestore-compat.js',
 };
 
 self.addEventListener('install', (event) => {

@@ -442,6 +442,52 @@
     return { first: a, last: b, diff, perWeek, status, advice };
   }
 
+  /* =================== Istoric de recorduri pe exercițiu ===================
+   * Pentru fiecare sală: reperul inițial (prima sesiune) + fiecare record nou.
+   * Întoarce lista de la cel mai nou la cel mai vechi. */
+  function prHistory(workouts, exId, gymFilter) {
+    const entries = (buildIndex(workouts).get(exId) || []).filter((e) => e.hasWork);
+    const out = [];
+    const seenGym = new Set();
+    for (const e of entries) {
+      if (seenGym.has(e.gym)) continue;
+      seenGym.add(e.gym);
+      out.push({ type: 'base', date: e.date, gym: e.gym, kg: e.top.kg, reps: e.top.reps, workoutId: e.workoutId });
+    }
+    detectPRs(workouts).filter((p) => p.exId === exId).forEach((p) => {
+      out.push({ type: p.type, date: p.date, gym: p.gym, kg: p.kg, reps: p.reps, delta: p.delta, prev: p.prev, workoutId: p.workoutId });
+    });
+    return out
+      .filter((r) => !gymFilter || gymFilter === 'all' || r.gym === gymFilter)
+      .sort((a, b) => b.date.localeCompare(a.date) || (a.type === 'base' ? 1 : -1));
+  }
+
+  /* =================== Greutate țintă ===================
+   * Ritmul se calculează din cântăririle ultimelor 8 săptămâni (până la ultima). */
+  function targetEta(log, target) {
+    if (!(target > 0) || !log || !log.length) return null;
+    const last = log[log.length - 1];
+    const remaining = round(target - last.kg, 1);
+    const out = { target, current: last.kg, remaining, reached: Math.abs(remaining) <= 0.2 };
+    if (out.reached) return out;
+    const recent = log.filter((e) => daysBetween(e.date, last.date) <= 56);
+    if (recent.length < 2) return Object.assign(out, { status: 'noTrend' });
+    const first = recent[0];
+    const weeks = daysBetween(first.date, last.date) / 7;
+    if (weeks < 1) return Object.assign(out, { status: 'noTrend' });
+    const perWeek = round((last.kg - first.kg) / weeks, 2);
+    out.perWeek = perWeek;
+    if (Math.abs(perWeek) < 0.05) return Object.assign(out, { status: 'flat' });
+    if (Math.sign(perWeek) !== Math.sign(remaining)) return Object.assign(out, { status: 'away' });
+    const weeksLeft = Math.ceil(remaining / perWeek);
+    return Object.assign(out, { status: 'eta', weeksLeft, date: util.addDays(last.date, weeksLeft * 7) });
+  }
+
+  /* Valorile unei măsurători în timp: [{ date, value }] */
+  function measureSeries(log, id) {
+    return (log || []).filter((e) => e.values && e.values[id] > 0).map((e) => ({ date: e.date, value: e.values[id] }));
+  }
+
   global.GymStats = {
     util,
     GOALS, ACTIVITY,
@@ -451,5 +497,6 @@
     gymsFor, progressSeries, progressSummary, biggestProgress, kpis,
     groupDistribution, weeklyCounts,
     bmi, calories, weightTrend,
+    prHistory, targetEta, measureSeries,
   };
 })(window);

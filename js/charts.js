@@ -300,43 +300,65 @@
     });
   }
 
-  /* ---------- 4. Greutatea corporală ---------- */
-  function renderWeight(canvas, log) {
+  /* ---------- 4. Linie de evoluție (greutate corporală, măsurători) ----------
+   * points: [{ date, value }]; o.target → linie punctată orizontală (ținta). */
+  function renderTrendLine(key, canvas, points, o) {
     const u = U();
-    return mount('weight', canvas, {
+    const values = points.map((p) => p.value);
+    const datasets = [{
+      label: o.label,
+      data: values,
+      borderColor: o.color,
+      backgroundColor: gradient(o.rgb, 0.28),
+      fill: true,
+      tension: 0.35,
+      borderWidth: 3,
+      pointRadius: 4,
+      pointHoverRadius: 7,
+      pointBackgroundColor: o.color,
+      pointBorderColor: '#0a0e17',
+      pointBorderWidth: 2,
+      valueLabels: points.length <= 14,
+      valueFormat: (v) => u.num(v),
+      valueColors: points.map(() => o.valueColor),
+    }];
+    let yMin;
+    let yMax;
+    if (o.target > 0) {
+      datasets.push({
+        label: 'Țintă: ' + u.num(o.target) + ' ' + o.unit,
+        data: points.map(() => o.target),
+        borderColor: 'rgba(251, 191, 36, 0.9)',
+        borderDash: [7, 6],
+        borderWidth: 2,
+        pointRadius: 0,
+        pointHoverRadius: 0,
+        fill: false,
+        tension: 0,
+      });
+      const all = values.concat(o.target);
+      const lo = Math.min(...all);
+      const hi = Math.max(...all);
+      const pad = Math.max((hi - lo) * 0.25, 1);
+      yMin = Math.floor(lo - pad);
+      yMax = Math.ceil(hi + pad);
+    }
+    return mount(key, canvas, {
       type: 'line',
-      data: {
-        labels: log.map((e) => u.fmtDate(e.date)),
-        datasets: [{
-          label: 'Greutate corporală (kg)',
-          data: log.map((e) => e.kg),
-          borderColor: '#34d399',
-          backgroundColor: gradient('52, 211, 153', 0.28),
-          fill: true,
-          tension: 0.35,
-          borderWidth: 3,
-          pointRadius: 4,
-          pointHoverRadius: 7,
-          pointBackgroundColor: '#34d399',
-          pointBorderColor: '#0a0e17',
-          pointBorderWidth: 2,
-          valueLabels: log.length <= 14,
-          valueFormat: (v) => u.num(v),
-          valueColors: log.map(() => '#a7f3d0'),
-        }],
-      },
+      data: { labels: points.map((p) => u.fmtDate(p.date)), datasets },
       options: {
         layout: { padding: { top: 22, right: 8 } },
         scales: {
           x: { grid: { display: false } },
-          y: { grace: '25%', ticks: { callback: (v) => u.num(v) + ' kg' } },
+          y: Object.assign({ grace: '25%', ticks: { callback: (v) => u.num(v) + ' ' + o.unit } }, yMin !== undefined ? { min: yMin, max: yMax } : {}),
         },
         plugins: {
-          legend: { display: false },
+          legend: { display: o.target > 0, position: 'bottom' },
           tooltip: {
+            filter: (item) => item.datasetIndex === 0,
             callbacks: {
-              title: (items) => u.fmtDateLong(log[items[0].dataIndex].date),
-              label: (item) => ' ' + u.num(item.raw) + ' kg',
+              title: (items) => u.fmtDateLong(points[items[0].dataIndex].date),
+              label: (item) => ' ' + u.num(item.raw) + ' ' + o.unit,
             },
           },
         },
@@ -345,5 +367,17 @@
     });
   }
 
-  global.GymCharts = { init, ready, renderProgress, renderDonut, renderWeekly, renderWeight, destroyAll };
+  function renderWeight(canvas, log, target) {
+    return renderTrendLine('weight', canvas, log.map((e) => ({ date: e.date, value: e.kg })), {
+      label: 'Greutate corporală (kg)', unit: 'kg', color: '#34d399', rgb: '52, 211, 153', valueColor: '#a7f3d0', target,
+    });
+  }
+
+  function renderMeasure(canvas, series, label) {
+    return renderTrendLine('measure', canvas, series, {
+      label: label + ' (cm)', unit: 'cm', color: '#38bdf8', rgb: '56, 189, 248', valueColor: '#bae6fd',
+    });
+  }
+
+  global.GymCharts = { init, ready, renderProgress, renderDonut, renderWeekly, renderWeight, renderMeasure, destroyAll };
 })(window);

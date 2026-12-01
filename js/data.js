@@ -6,7 +6,9 @@
  *   • baza de exerciții
  *   • sălile / aparatele (tag-uri)
  *   • cele 4 șabloane de zi (Chest / Leg / Brațe+Umeri+Abd / Back)
- *   • istoricul REAL preîncărcat (9 sesiuni, 22 Sept – 20 Nov 2026)
+ *   • istoricul REAL (9 sesiuni, 22 Sept – 20 Nov 2026), încărcat la cerere
+ *     din Setări ("Resetează / Încarcă date reale"); utilizatorii noi pornesc goi
+ *   • lista implicită de măsurători corporale
  *   • un profil biometric demonstrativ (de înlocuit cu datele tale)
  *
  * Expune global: window.GymData
@@ -202,28 +204,42 @@
     ['2026-11-15', 78.2], ['2026-11-21', 78.4],
   ].map(([date, kg]) => ({ date, kg }));
 
+  /* ---------- Măsurători corporale (lista e editabilă din aplicație) ---------- */
+  const DEFAULT_MEASURES = [
+    { id: 'talie', label: 'Talie' },
+    { id: 'piept', label: 'Piept' },
+    { id: 'brat', label: 'Braț (încordat)' },
+    { id: 'coapsa', label: 'Coapsă' },
+  ];
+
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
-  /* Starea completă a aplicației (aceeași formă e salvată în localStorage). */
+  /* Starea completă a aplicației (aceeași formă e salvată în localStorage).
+   * Un utilizator nou (invitat sau cont) pornește de aici: fără antrenamente,
+   * doar cu cele 4 șabloane de zi. */
   function createEmptyState() {
     return {
-      schema: 1,
+      schema: 2,
       workouts: [],
       templates: clone(DEFAULT_TEMPLATES),
       customExercises: [],
       gyms: GYMS.slice(),
-      profile: { sex: 'M', age: null, height: null, goal: 'hipertrofie', activity: 1.55 },
+      profile: { sex: 'M', age: null, height: null, goal: 'hipertrofie', activity: 1.55, targetWeight: null },
       weightLog: [],
+      measureTypes: clone(DEFAULT_MEASURES),
+      measureLog: [],
+      exerciseRest: {},          // pauza ținută minte pe exercițiu: { exId: secunde }
       settings: { restSeconds: 90, sound: true },
       ui: { tab: 'log', progressEx: null, progressGym: 'all', donutRange: 30, compareId: null, historyFilter: 'all' },
       draft: null,
     };
   }
 
+  /* "Resetează / Încarcă date reale": cele 9 sesiuni reale + profilul demo. */
   function createDemoState() {
     const s = createEmptyState();
     s.workouts = clone(REAL_HISTORY);
-    s.profile = clone(DEMO_PROFILE);
+    Object.assign(s.profile, clone(DEMO_PROFILE));
     s.weightLog = clone(DEMO_WEIGHT_LOG);
     return s;
   }
@@ -233,7 +249,9 @@
     REST_PRESETS: [60, 90, 120],
     TEMPLATE_COLORS: ['#f472b6', '#fb923c', '#c084fc', '#38bdf8', '#34d399', '#facc15', '#f87171', '#7b8cff'],
     REAL_HISTORY_COUNT: REAL_HISTORY.length,
+    REST_OPTIONS: [60, 90, 120, 180],
     defaultTemplates: () => clone(DEFAULT_TEMPLATES),
+    defaultMeasures: () => clone(DEFAULT_MEASURES),
     createEmptyState,
     createDemoState,
   });

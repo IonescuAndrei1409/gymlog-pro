@@ -80,6 +80,9 @@
         <span class="dot" aria-hidden="true"></span>
         <span class="txt hidden lg:inline">Salvat automat</span>
       </div>
+
+      <!-- Invitat / contul conectat (deschide Setări → Cont) -->
+      <button type="button" class="acct-chip" id="acct-chip" data-action="go" data-tab="settings" data-focus="account-card"></button>
     </div>
   </header>
 
@@ -119,6 +122,7 @@
     </button>
   </aside>
 
+  <div id="auth-root"></div>   <!-- ecranul de bun venit / logare -->
   <div id="modal-root"></div>
   <div id="toast-root" aria-live="polite"></div>
   <input type="file" id="import-file" accept="application/json,.json" hidden>
@@ -132,6 +136,8 @@
   <script src="js/storage.js"></script>   <!-- localStorage + export/import JSON -->
   <script src="js/stats.js"></script>     <!-- calcule: PR, progres, IMC, calorii -->
   <script src="js/charts.js"></script>    <!-- grafice Chart.js -->
-  <script src="js/app.js"></script>       <!-- interfață: tabele, timer, tab-uri -->
+  <script src="js/firebase-config.js"></script> <!-- datele proiectului Firebase (publice) -->
+  <script src="js/auth-sync.js"></script> <!-- conturi + sincronizare (SDK-ul se încarcă doar la nevoie) -->
+  <script src="js/app.js"></script>       <!-- interfață: tabele, timer, tab-uri, conturi -->
 </body>
 </html>

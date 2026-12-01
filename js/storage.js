@@ -1,8 +1,14 @@
 /* =====================================================================
  * GymLog Pro — js/storage.js
  * ---------------------------------------------------------------------
- * Persistența datelor:
+ * Persistența locală a datelor:
  *   • salvare automată în localStorage (debounce 250 ms + flush la ieșire)
+ *   • un "spațiu" separat pentru fiecare mod de folosire:
+ *       - invitat  → cheia "gymlog-pro/v1" (aceeași ca înainte, deci datele
+ *                    deja salvate pe un dispozitiv rămân ale invitatului)
+ *       - cont     → cheia "gymlog-pro/v1/u/<uid>" (copia locală a contului,
+ *                    sincronizată cu Firebase de js/auth-sync.js)
+ *   • sesiunea curentă (invitat / cont) ținută minte între deschideri
  *   • normalizarea / validarea stării (date vechi sau importate)
  *   • Export JSON (descărcare fișier) și Import JSON (FileReader)
  *
@@ -12,9 +18,11 @@
   'use strict';
 
   const KEY = 'gymlog-pro/v1';
-  const SCHEMA = 1;
+  const SESSION_KEY = 'gymlog-pro/session';
+  const SCHEMA = 2;
 
   let available = null;     // localStorage funcționează? (poate fi blocat în modul privat)
+  let scope = 'guest';      // 'guest' sau uid-ul contului
   let timer = null;
   let pending = null;
   let lastSavedAt = null;
@@ -32,6 +40,34 @@
     }
     return available;
   }
+
+  const keyFor = (sc) => (sc === 'guest' ? KEY : KEY + '/u/' + sc);
+
+  /* JSON generic în localStorage (sesiune, metadate de sincronizare). */
+  function readJSON(key, fallback) {
+    if (!isAvailable()) return fallback;
+    try {
+      const raw = global.localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+  function writeJSON(key, value) {
+    if (!isAvailable()) return false;
+    try {
+      if (value === null || value === undefined) global.localStorage.removeItem(key);
+      else global.localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (e) {
+      console.error('[GymLog] Scrierea a eșuat', e);
+      return false;
+    }
+  }
+
+  /* Sesiunea: { mode: 'guest' } sau { mode: 'account', uid, email, name } */
+  const getSession = () => readJSON(SESSION_KEY, null);
+  const setSession = (s) => writeJSON(SESSION_KEY, s);
 
   /* ---------- Normalizare ---------- */
   const num = (v) => {
@@ -74,9 +110,11 @@
       tags: Array.isArray(w.tags) ? w.tags : [],
       note: typeof w.note === 'string' ? w.note : '',
       exercises: w.exercises.map(normExercise).filter(Boolean),
+      durationMin: num(w.durationMin),           // durata antrenamentului (minute) sau null
       createdAt: num(w.createdAt) || Date.now(),
       updatedAt: num(w.updatedAt) || Date.now(),
-      editingId: w.editingId || null, // folosit doar de draft
+      editingId: w.editingId || null,            // folosit doar de draft
+      firstDoneAt: num(w.firstDoneAt),           // doar draft: momentul primei serii bifate
     };
   }
 
@@ -87,7 +125,7 @@
 
     out.workouts = (Array.isArray(s.workouts) ? s.workouts : [])
       .map(normWorkout).filter(Boolean)
-      .map((w) => { delete w.editingId; return w; })
+      .map((w) => { delete w.editingId; delete w.firstDoneAt; return w; })
       .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
 
     if (Array.isArray(s.templates) && s.templates.length) {
@@ -112,11 +150,35 @@
     out.profile.age = num(out.profile.age);
     out.profile.height = num(out.profile.height);
     out.profile.activity = num(out.profile.activity) || 1.55;
+    out.profile.targetWeight = num(out.profile.targetWeight);
 
     out.weightLog = (Array.isArray(s.weightLog) ? s.weightLog : [])
       .filter((e) => e && isISODate(e.date) && num(e.kg))
       .map((e) => ({ date: e.date, kg: num(e.kg) }))
       .sort((a, b) => a.date.localeCompare(b.date));
+
+    // Măsurători: lista lipsește la datele vechi → lista implicită; o listă goale e păstrată.
+    if (Array.isArray(s.measureTypes)) {
+      out.measureTypes = s.measureTypes
+        .filter((m) => m && m.id && m.label)
+        .map((m) => Object.assign({ id: String(m.id), label: String(m.label) }, m.hidden ? { hidden: true } : {}));
+    }
+    out.measureLog = (Array.isArray(s.measureLog) ? s.measureLog : [])
+      .filter((e) => e && isISODate(e.date) && e.values && typeof e.values === 'object')
+      .map((e) => {
+        const values = {};
+        Object.keys(e.values).forEach((k) => { const n = num(e.values[k]); if (n > 0) values[k] = n; });
+        return { date: e.date, values };
+      })
+      .filter((e) => Object.keys(e.values).length)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    if (s.exerciseRest && typeof s.exerciseRest === 'object') {
+      Object.keys(s.exerciseRest).forEach((k) => {
+        const n = num(s.exerciseRest[k]);
+        if (n >= 15 && n <= 600) out.exerciseRest[k] = n;
+      });
+    }
 
     Object.assign(out.settings, s.settings || {});
     Object.assign(out.ui, s.ui || {});
@@ -126,19 +188,23 @@
   }
 
   /* ---------- Citire / scriere ---------- */
-  function load() {
-    if (!isAvailable()) return { state: global.GymData.createDemoState(), source: 'memory' };
+  /* Încarcă starea unui spațiu ('guest' sau uid). Un spațiu nou pornește gol
+   * (doar cu cele 4 șabloane de zi) — fără date demo. */
+  function load(sc) {
+    flush();
+    scope = sc || 'guest';
+    if (!isAvailable()) return { state: global.GymData.createEmptyState(), source: 'memory' };
     try {
-      const raw = global.localStorage.getItem(KEY);
+      const raw = global.localStorage.getItem(keyFor(scope));
       if (!raw) {
-        const s = global.GymData.createDemoState();
+        const s = global.GymData.createEmptyState();
         saveNow(s);
-        return { state: s, source: 'demo' };
+        return { state: s, source: 'new' };
       }
       return { state: normalize(JSON.parse(raw)), source: 'storage' };
     } catch (e) {
-      console.warn('[GymLog] Date corupte în localStorage — se încarcă istoricul demo.', e);
-      return { state: global.GymData.createDemoState(), source: 'corrupt' };
+      console.warn('[GymLog] Date corupte în localStorage — pornesc de la zero.', e);
+      return { state: global.GymData.createEmptyState(), source: 'corrupt' };
     }
   }
 
@@ -148,9 +214,9 @@
     pending = null;
     if (!isAvailable()) return false;
     try {
-      global.localStorage.setItem(KEY, JSON.stringify(state));
+      global.localStorage.setItem(keyFor(scope), JSON.stringify(state));
       lastSavedAt = new Date();
-      listeners.forEach((fn) => fn(lastSavedAt));
+      listeners.forEach((fn) => fn(lastSavedAt, scope));
       return true;
     } catch (e) {
       console.error('[GymLog] Salvarea a eșuat', e);
@@ -172,7 +238,7 @@
   function onSaved(fn) { listeners.push(fn); }
 
   function sizeKB() {
-    try { return ((global.localStorage.getItem(KEY) || '').length / 1024); } catch (e) { return 0; }
+    try { return ((global.localStorage.getItem(keyFor(scope)) || '').length / 1024); } catch (e) { return 0; }
   }
 
   /* ---------- Export / Import ---------- */
@@ -220,6 +286,11 @@
     onSaved,
     sizeKB,
     normalize,
+    readJSON,
+    writeJSON,
+    getSession,
+    setSession,
+    get scope() { return scope; },
     exportJSON,
     readImportFile,
     get lastSavedAt() { return lastSavedAt; },
