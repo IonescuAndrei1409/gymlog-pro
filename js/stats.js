@@ -345,27 +345,57 @@
     };
   }
 
-  /* Distribuția seriilor pe grupe musculare, într-o fereastră care se termină la ultimul antrenament. */
-  function groupDistribution(workouts, days, resolve, groups, order) {
+  /* Distribuția seriilor de lucru pe grupe musculare.
+   * opts:
+   *   range   – 'last' (ultimul antrenament) | număr de zile (7 / 30 / 90) | 0 (tot istoricul)
+   *   today   – data de referință (ISO); fereastra de N zile se termină AZI, nu la ultimul antrenament
+   *   resolve – exId → { group } (exercițiul din catalog sau creat de utilizator)
+   *   groups, order – definițiile grupelor (cheie → { label, color, zone }) și ordinea lor
+   *   zones, zoneOrder – opțional: agregare pe zone mari (Picioare, Brațe, …)
+   * Se numără DOAR seriile de lucru reale (repetări > 0); încălzirea nu intră.
+   * Exercițiile cu grupă necunoscută intră într-o categorie separată („Fără grupă”),
+   * nu sunt atribuite pe ascuns altei grupe.
+   * Rezultat: items (cu sets, sessions, pct), total, unworked (grupe cu 0 serii),
+   * planned (grupe planificate dar nelucrate, din workout.skipped), start/end, workouts. */
+  function groupDistribution(workouts, opts) {
+    const { range = 30, today = util.today(), resolve, groups, order, zones, zoneOrder } = opts;
     const ws = sortedWorkouts(workouts);
-    const items = order.map((k) => ({ key: k, label: groups[k].label, color: groups[k].color, sets: 0, sessions: 0 }));
-    if (!ws.length) return { items, total: 0, end: null, start: null };
-    const end = ws[ws.length - 1].date;
-    const inRange = ws.filter((w) => !days || daysBetween(w.date, end) < days);
+    const useZones = !!(zones && zoneOrder);
+    const keyOf = (g) => (groups[g] ? (useZones ? groups[g].zone : g) : '__none');
+    const keys = useZones ? zoneOrder : order;
+    const defs = useZones ? zones : groups;
+    const items = keys.map((k) => ({ key: k, label: defs[k].label, color: defs[k].color, sets: 0, sessions: 0 }));
+    const none = { key: '__none', label: 'Fără grupă', color: '#64748b', sets: 0, sessions: 0 };
+    const out = { items, total: 0, unworked: [], planned: [], start: null, end: null, workouts: 0, unknownSets: 0 };
+    if (!ws.length) { out.unworked = items.map((i) => i.key); return out; }
+    let inRange;
+    if (range === 'last') inRange = [ws[ws.length - 1]];
+    else if (range) inRange = ws.filter((w) => daysBetween(w.date, today) < range);
+    else inRange = ws.slice();
+    const plannedOnly = new Set();
     for (const w of inRange) {
       const seen = new Set();
       for (const wex of w.exercises) {
-        const g = (resolve(wex.exId) || {}).group || 'arms';
-        const it = items.find((i) => i.key === g);
-        if (!it) continue;
-        it.sets += workSets(wex).length;
-        seen.add(g);
+        const n = workSets(wex).length;
+        if (!n) continue;                                  // doar încălzire / gol → nu e lucrat
+        const k = keyOf((resolve(wex.exId) || {}).group);
+        const it = k === '__none' ? none : items.find((i) => i.key === k);
+        it.sets += n;
+        seen.add(it);
       }
-      seen.forEach((g) => { items.find((i) => i.key === g).sessions += 1; });
+      seen.forEach((it) => { it.sessions += 1; });
+      for (const exId of w.skipped || []) plannedOnly.add(keyOf((resolve(exId) || {}).group));
     }
-    const total = items.reduce((a, i) => a + i.sets, 0);
-    items.forEach((i) => { i.pct = total ? i.sets / total : 0; });
-    return { items, total, end, start: inRange.length ? inRange[0].date : end, workouts: inRange.length };
+    if (none.sets) items.push(none);
+    out.unknownSets = none.sets;
+    out.total = items.reduce((a, i) => a + i.sets, 0);
+    items.forEach((i) => { i.pct = out.total ? i.sets / out.total : 0; });
+    out.unworked = items.filter((i) => i.key !== '__none' && i.sets === 0).map((i) => i.key);
+    out.planned = out.unworked.filter((k) => plannedOnly.has(k));
+    out.workouts = inRange.length;
+    out.start = inRange.length ? inRange[0].date : null;
+    out.end = inRange.length ? inRange[inRange.length - 1].date : null;
+    return out;
   }
 
   /* Antrenamente pe săptămână (luni–duminică), ultimele N săptămâni până la ultimul antrenament. */

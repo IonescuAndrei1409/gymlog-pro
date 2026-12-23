@@ -28,6 +28,9 @@ Proiect pentru disciplina **Tehnologii de Programare în Internet (TPI)** — te
 ## Conturi și sincronizare (Firebase)
 
 - **Autentificare:** email + parolă (cu „Am uitat parola”) sau Google. Contul se poate face oricând din **Setări → Cont**.
+- **Username unic:** se alege la crearea contului (3–20 caractere: litere mici, cifre, „.” și „_”). Disponibilitatea se verifică pe loc. Conturile mai vechi, fără username, îl aleg la prima logare. După logare apare un salut scurt: „Salut, *username*! Gata pentru antrenamentul de azi?”.
+- **Parolă:** minim 8 caractere, cu litere și cifre. La crearea contului se trimite și un email de confirmare a adresei.
+- **Datele unui cont se afișează doar după verificarea sesiunii** de către Firebase. Cât timp e deschis ecranul de logare, aplicația din spate e goală și nu poate fi accesată nici cu tastatura.
 - **Invitat:** datele rămân doar în browserul respectiv și nu se urcă niciodată automat într-un cont.
 - **Offline-first:**
   - aplicația salvează întâi local;
@@ -38,13 +41,14 @@ Proiect pentru disciplina **Tehnologii de Programare în Internet (TPI)** — te
 - **Ieșire din cont:** se șterge doar copia locală a contului. Datele rămân în cloud.
 - **Structura în Firestore:**
   - `users/{uid}` conține profilul, șabloanele, cântăririle, măsurătorile și setările;
-  - `users/{uid}/workouts/{id}` conține câte un document pentru fiecare antrenament.
-- **Reguli de securitate:** fiecare cont citește și scrie doar propriile date.
-  ```
-  match /users/{uid}/{document=**} {
-    allow read, write: if request.auth != null && request.auth.uid == uid;
-  }
-  ```
+  - `users/{uid}/workouts/{id}` conține câte un document pentru fiecare antrenament;
+  - `users/{uid}/account/profile` conține username-ul;
+  - `usernames/{username}` rezervă numele, ca să fie unic.
+- **Reguli de securitate:** sunt în fișierul [`firestore.rules`](firestore.rules). Se lipesc în **Firebase Console → Firestore Database → Rules → Publish**.
+  - fiecare cont citește și scrie doar propriile date;
+  - serverul validează forma documentelor: câmpuri permise, tipuri, lungimi maxime, ID-uri sigure;
+  - un username se poate rezerva o singură dată, doar de proprietarul lui, și doar odată cu profilul;
+  - orice altceva e refuzat.
 - Configurarea proiectului Firebase este în `js/firebase-config.js`. Cheia `apiKey` de acolo e publică prin design; protecția vine din reguli. Modul invitat nu încarcă deloc Firebase.
 
 ---
@@ -68,12 +72,12 @@ Aplicația e o **PWA**. O deschizi o singură dată de pe link-ul `https` și o 
 
 | Tab | Funcționalități |
 |---|---|
-| **Antrenament** | <ul><li>4 șabloane de zi (Chest / Leg / Brațe + Umeri + Abd / Back) + șabloane proprii</li><li>tabel pe exerciții: Încălzire + Seria 1–3, cu `+ Adaugă serie`</li><li>**„Ultima dată (20 Nov): Înc: 50×12 \| S1: 120×12 …”** în capul fiecărui exercițiu</li><li>butonul **„Ca data trecută”**: completează doar căsuțele goale și nu bifează nimic</li><li>**pauză pe exercițiu** (60 / 90 / 120 / 180 s), ținută minte</li><li>**durata antrenamentului**, de la prima serie bifată</li><li>**drop-set** nativ (`+ Drop`)</li><li>insigne live: `▲ +5 kg` / `= egal` / `Record!`</li><li>tag de sală și notițe rapide</li></ul> |
+| **Antrenament** | <ul><li>4 șabloane de zi (Chest / Leg / Brațe + Umeri + Abd / Back) + șabloane proprii</li><li>pe telefon, antrenamentul are **pagina lui**, cu „← Antrenamente” (merge și butonul Înapoi al telefonului)</li><li>tabel pe exerciții: Încălzire + Seria 1–3, cu `+ Adaugă serie`; pe telefon, câte o serie pe rând, cu loc pentru valori ca 102,5</li><li>zecimale cu virgulă sau punct (41,5 = 41.5); valorile imposibile sunt respinse</li><li>starea fiecărui exercițiu: Neînceput / Început / În lucru / Finalizat</li><li>**buton plutitor** către seria curentă, minimizabil într-o etichetă pe margine</li><li>**catalog de 119 exerciții** în 13 grupe musculare, cu denumiri în română și engleză; căutare în ambele limbi</li><li>salvarea se face din cardul de la finalul antrenamentului; tot ce completezi se păstrează automat</li><li>**„Ultima dată (20 Nov): Înc: 50×12 \| S1: 120×12 …”** în capul fiecărui exercițiu</li><li>butonul **„Ca data trecută”**: completează doar căsuțele goale și nu bifează nimic</li><li>**pauză pe exercițiu** (60 / 90 / 120 / 180 s), ținută minte</li><li>**durata antrenamentului**, de la prima serie bifată</li><li>**drop-set** nativ (`+ Drop`)</li><li>insigne live: `▲ +5 kg` / `= egal` / `Record!`</li><li>tag de sală și notițe rapide</li></ul> |
 | **Cronometru** | <ul><li>pornește la bifarea unei serii, cu pauza exercițiului</li><li>Pauză / Reset / +15s</li><li>3 bipuri discrete (Web Audio) + vibrație</li></ul> |
 | **Istoric** | <ul><li>**calendarul lunii**: zile colorate după tipul antrenamentului</li><li>click pe o zi → sare la antrenamentul respectiv</li><li>rezumatul lunii</li><li>antrenamente grupate pe luni, cu recorduri și durată</li><li>Editează / Repetă / Șterge</li></ul> |
-| **Progres** | <ul><li>KPI: total antrenamente, frecvență/săptămână, PR-uri luna aceasta, cel mai mare progres</li><li>grafic pe exercițiu cu **filtru 30 de zile / 3 luni / Tot** și rezumat în cuvinte simple</li><li>**istoricul recordurilor** la exercițiul ales</li><li>**Azi vs. Tura trecută**</li><li>donut pe grupe musculare</li><li>constanță săptămânală</li><li>recorduri recente</li></ul> |
+| **Progres** | <ul><li>KPI: total antrenamente, frecvență/săptămână, PR-uri luna aceasta, cel mai mare progres</li><li>grafic pe exercițiu cu **filtru 30 de zile / 3 luni / Tot** și rezumat în cuvinte simple</li><li>**istoricul recordurilor** la exercițiul ales</li><li>**Azi vs. Tura trecută**</li><li>donut pe grupe musculare: Ultimul antrenament / 7 / 30 / 90 zile / Tot, pe grupe sau pe zone; numără doar seriile de lucru și arată ce grupe n-ai lucrat sau ai sărit</li><li>constanță săptămânală</li><li>recorduri recente</li></ul> |
 | **Corp** | <ul><li>profil: sex, vârstă, înălțime, greutate, obiectiv, activitate</li><li>**IMC** cu bară colorată</li><li>**necesar caloric** + proteine</li><li>graficul greutății</li><li>**greutate țintă**: estimează când o atingi, în ritmul actual</li><li>**măsurători corporale**: talie, piept, braț, coapsă; lista e editabilă</li></ul> |
-| **Setări** | <ul><li>**Cont**: stare sincronizare, Sincronizează acum, Ieși din cont</li><li>Export / Import JSON</li><li>Resetează / Încarcă date reale</li><li>Șterge tot</li><li>pauza implicită și sunetul</li><li>editor de șabloane</li><li>săli / aparate</li><li>instalare pe telefon</li></ul> |
+| **Setări** | <ul><li>**Cont**: username, stare sincronizare, Sincronizează acum, Ieși din cont</li><li>**Exercițiile mele**: redenumire, schimbarea grupei, ștergere (doar dacă nu e folosit)</li><li>Export / Import JSON</li><li>Resetează / Încarcă date reale</li><li>Șterge tot</li><li>pauza implicită și sunetul</li><li>editor de șabloane</li><li>săli / aparate</li><li>instalare pe telefon</li></ul> |
 
 ---
 
@@ -95,6 +99,8 @@ TEMA_TPI/
 ├── sw.js                   service worker: salvează aplicația pe dispozitiv → merge fără internet (PWA)
 ├── manifest.webmanifest    nume, iconițe, culori → aplicația se poate instala pe telefon
 ├── icons/                  iconițele aplicației + codul QR
+├── firestore.rules         regulile de securitate Firestore (se publică din Firebase Console)
+├── tests/                  teste automate: ui.test.js, rules.test.js, account.test.js
 ├── screenshots_prezentare/ capture.js (Playwright, 7 capturi) + deck/ (generatorul prezentării)
 ├── README.md
 ├── PREZENTARE_NOTE.md      notițe pentru slide-uri
@@ -109,6 +115,20 @@ Ordinea scripturilor contează: `data → storage → stats → charts → fireb
 ---
 
 ## Testare
+
+Testele automate sunt în `tests/` și rulează pe un server local, cu date de test. Nu ating datele reale și nici proiectul Firebase real.
+
+| Fișier | Ce verifică | Cum rulează |
+|---|---|---|
+| `tests/ui.test.js` | logarea fără „flash”, sesiune falsă, zecimale și drop-set la 320 / 360 / 390 px, starea exercițiilor, butonul plutitor, navigarea pe telefon, recuperarea antrenamentului, salvarea, exercițiile proprii, graficul pe grupe, migrarea datelor vechi, import cu XSS | invitat, fără Firebase |
+| `tests/rules.test.js` | 39 de cazuri pentru `firestore.rules`: izolarea conturilor, validarea datelor, username unic | Firebase Emulator Suite |
+| `tests/account.test.js` | cont nou cu username, salutul, sincronizarea, ieșirea din cont, username ocupat, cont fără username, sesiune revocată | Firebase Emulator Suite |
+
+```powershell
+node tests/ui.test.js <cale>\node_modules\playwright
+```
+
+Teste anterioare:
 
 - **Interfața și funcțiile:** scripturi Playwright (Microsoft Edge, headless):
   - salvare;

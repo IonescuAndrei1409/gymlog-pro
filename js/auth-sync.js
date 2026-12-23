@@ -11,6 +11,11 @@
  * Structura în Firestore (fiecare cont își vede doar datele lui):
  *   users/{uid}                    → { meta: profil, setări, șabloane, ... }
  *   users/{uid}/workouts/{id}      → un document pentru fiecare antrenament
+ *   users/{uid}/account/profile    → { username } (separat, ca sincronizarea lui
+ *                                    "meta" să nu-l poată suprascrie)
+ *   usernames/{username}           → { uid } — rezervarea unică a username-ului
+ * Regulile de securitate (cine ce poate citi/scrie + validarea datelor) sunt în
+ * fișierul firestore.rules din proiect.
  *
  * Cum se decide ce se trimite: pentru fiecare antrenament (și pentru "meta")
  * păstrăm amprenta ultimei versiuni sincronizate. Dacă versiunea locală are
@@ -105,6 +110,10 @@
     'auth/api-key-not-valid.-please-pass-a-valid-api-key.': 'Configurarea Firebase e greșită: cheia API nu e validă (verifică js/firebase-config.js).',
     'auth/invalid-api-key': 'Configurarea Firebase e greșită: cheia API nu e validă (verifică js/firebase-config.js).',
     'auth/internal-error': 'Eroare internă Firebase. Încearcă din nou peste câteva secunde.',
+    'auth/password-does-not-meet-requirements': 'Parola nu respectă cerințele: minim 8 caractere, cu litere și cifre.',
+    'auth/requires-recent-login': 'Din motive de securitate, ieși din cont și intră din nou, apoi repetă operația.',
+    'permission-denied': 'Serverul a refuzat operația (permisiuni).',
+    'unavailable': 'Serverul nu răspunde — verifică internetul.',
   };
   function friendly(err) {
     const code = err && err.code;
@@ -120,6 +129,8 @@
   async function signUpEmail(email, password) {
     const fb = await ensureLoaded();
     const cred = await fb.auth().createUserWithEmailAndPassword(email.trim(), password);
+    // Email de confirmare a adresei (nu blochează folosirea aplicației).
+    try { fb.auth().languageCode = 'ro'; await cred.user.sendEmailVerification(); } catch (e) { console.warn('[GymLog] Emailul de verificare nu a plecat:', e); }
     return describe(cred.user);
   }
   async function resetPassword(email) {
@@ -141,12 +152,81 @@
       await fb.auth().signOut();
     }
   }
-  /* Utilizatorul păstrat de Firebase la redeschidere (sau null). */
+  /* Utilizatorul păstrat de Firebase la redeschidere (sau null).
+   * Funcționează și fără internet: Firebase ține sesiunea pe dispozitiv. */
   async function currentUser() {
     const fb = await ensureLoaded();
     return new Promise((resolve) => {
       const off = fb.auth().onAuthStateChanged((u) => { off(); resolve(describe(u)); });
     });
+  }
+  /* Urmărește sesiunea în continuare (ieșire din cont în alt tab, sesiune revocată). */
+  async function watchAuth(fn) {
+    const fb = await ensureLoaded();
+    return fb.auth().onAuthStateChanged((u) => fn(describe(u)));
+  }
+
+  /* =================== Username (unic) =================== */
+  const RESERVED = new Set(['admin', 'administrator', 'root', 'support', 'suport', 'gymlog', 'gymlogpro', 'system', 'sistem', 'moderator', 'null', 'undefined', 'anonim', 'invitat']);
+  const normUsername = (s) => String(s || '').trim().toLowerCase();
+  /* Mesajul de eroare pentru un username invalid ('' = valid). Aceleași reguli sunt și în firestore.rules. */
+  function usernameProblem(name) {
+    if (!name) return 'Alege un username.';
+    if (name.length < 3) return 'Username-ul are minim 3 caractere.';
+    if (name.length > 20) return 'Username-ul are maxim 20 de caractere.';
+    if (!/^[a-z]/.test(name)) return 'Username-ul trebuie să înceapă cu o literă.';
+    if (!/^[a-z0-9._]+$/.test(name)) return 'Folosește doar litere mici fără diacritice, cifre, „.” și „_”.';
+    if (/[._]{2}/.test(name) || /[._]$/.test(name)) return 'Fără „.” sau „_” de două ori la rând ori la final.';
+    if (RESERVED.has(name)) return 'Acest username e rezervat — alege altul.';
+    return '';
+  }
+  /* true = liber (sau deja al tău), false = ocupat, null = nu s-a putut verifica. */
+  async function usernameAvailable(name, uid) {
+    const fb = await ensureLoaded();
+    try {
+      const d = await fb.firestore().collection('usernames').doc(name).get();
+      return !d.exists || (!!uid && (d.data() || {}).uid === uid);
+    } catch (e) {
+      console.warn('[GymLog] Verificarea username-ului a eșuat:', e);
+      return null;
+    }
+  }
+  async function getAccountProfile(uid) {
+    const fb = await ensureLoaded();
+    const d = await fb.firestore().collection('users').doc(uid).collection('account').doc('profile').get();
+    return d.exists ? (d.data() || {}) : null;
+  }
+  /* Rezervă username-ul (și îl eliberează pe cel vechi) într-o singură operație atomică.
+   * Unicitatea e garantată de server: documentul usernames/{nume} poate fi creat o singură dată. */
+  async function claimUsername(uid, raw) {
+    const name = normUsername(raw);
+    const problem = usernameProblem(name);
+    if (problem) { const e = new Error(problem); e.code = 'gymlog/invalid-username'; throw e; }
+    const fb = await ensureLoaded();
+    const db = fb.firestore();
+    const profileRef = db.collection('users').doc(uid).collection('account').doc('profile');
+    const prev = await getAccountProfile(uid).catch(() => null);
+    const old = prev && prev.username;
+    if (old === name) return name;
+    const ts = fb.firestore.FieldValue.serverTimestamp();
+    const batch = db.batch();
+    batch.set(db.collection('usernames').doc(name), { uid, createdAt: ts });
+    batch.set(profileRef, { username: name, updatedAt: ts });
+    if (old) batch.delete(db.collection('usernames').doc(old));
+    try {
+      await batch.commit();
+    } catch (e) {
+      if (e && e.code === 'permission-denied') {
+        const free = await usernameAvailable(name, uid);
+        const err = new Error(free === false
+          ? 'Username-ul „' + name + '” e deja folosit — alege altul.'
+          : 'Serverul nu acceptă încă username-uri: regulile Firestore trebuie actualizate (vezi firestore.rules).');
+        err.code = free === false ? 'gymlog/username-taken' : 'gymlog/rules-outdated';
+        throw err;
+      }
+      throw e;
+    }
+    return name;
   }
 
   /* =================== Amprente (hash) =================== */
@@ -167,9 +247,11 @@
   const pickMeta = (st) => { const m = {}; META_FIELDS.forEach((k) => { m[k] = st[k]; }); return clean(m); };
   const workoutDoc = (w) => clean({
     id: w.id, date: w.date, templateId: w.templateId, title: w.title, tags: w.tags, note: w.note,
-    exercises: w.exercises, durationMin: w.durationMin === undefined ? null : w.durationMin,
+    exercises: w.exercises, skipped: w.skipped || [], durationMin: w.durationMin === undefined ? null : w.durationMin,
     createdAt: w.createdAt, updatedAt: w.updatedAt,
   });
+  /* ID-ul devine nume de document în Firestore: doar caractere sigure (fără "/", "..", spații). */
+  const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
   /* =================== Starea sincronizării =================== */
   function setStatus(s) {
@@ -194,6 +276,11 @@
     };
     ctx.unsubs.push(userRef.onSnapshot((doc) => onMeta(doc), err));
     ctx.unsubs.push(userRef.collection('workouts').onSnapshot((snap) => onWorkouts(snap), err));
+    // Username-ul (schimbat eventual de pe alt dispozitiv).
+    ctx.unsubs.push(userRef.collection('account').doc('profile').onSnapshot(
+      (d) => { if (ctx && ctx.hooks.onProfile) ctx.hooks.onProfile(d.exists ? d.data() : null); },
+      (e) => console.warn('[GymLog] Profilul contului nu a putut fi citit:', e),
+    ));
     ctx.onOnline = () => { setStatus('syncing'); schedulePush(200); };
     ctx.onOffline = () => setStatus('offline');
     global.addEventListener('online', ctx.onOnline);
@@ -303,11 +390,12 @@
     const localIds = new Set();
     st.workouts.forEach((w) => {
       localIds.add(w.id);
+      if (!SAFE_ID.test(w.id)) { console.warn('[GymLog] Antrenament cu ID nevalid, nu îl trimit:', w.id); return; }
       const doc = workoutDoc(w);
       const h = hash(doc);
       if (c.sm.w[w.id] !== h) ops.push({ kind: 'w', id: w.id, data: doc, h });
     });
-    Object.keys(c.sm.w).forEach((id) => { if (!localIds.has(id)) ops.push({ kind: 'del', id }); });
+    Object.keys(c.sm.w).forEach((id) => { if (!localIds.has(id) && SAFE_ID.test(id)) ops.push({ kind: 'del', id }); });
     if (!ops.length) { setStatus(navigator.onLine ? 'synced' : 'offline'); return; }
 
     c.pushing = true;
@@ -317,7 +405,7 @@
       for (let i = 0; i < ops.length; i += 400) {          // maxim 500 de operații într-un batch
         const batch = c.db.batch();
         ops.slice(i, i + 400).forEach((op) => {
-          if (op.kind === 'meta') batch.set(userRef, { meta: op.data, schema: 2, updatedAt: Date.now() });
+          if (op.kind === 'meta') batch.set(userRef, { meta: op.data, schema: 3, updatedAt: Date.now() });
           else if (op.kind === 'w') batch.set(userRef.collection('workouts').doc(op.id), op.data);
           else batch.delete(userRef.collection('workouts').doc(op.id));
         });
@@ -360,6 +448,12 @@
     signInGoogle,
     signOut,
     currentUser,
+    watchAuth,
+    normUsername,
+    usernameProblem,
+    usernameAvailable,
+    getAccountProfile,
+    claimUsername,
     friendly,
     start,
     stop,

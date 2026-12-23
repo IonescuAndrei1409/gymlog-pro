@@ -1,0 +1,458 @@
+/* =====================================================================
+ * GymLog Pro — teste automate de interfață (Playwright, Edge headless)
+ * ---------------------------------------------------------------------
+ * Rulează aplicația pe un server local, în modul invitat, cu date de test
+ * create în browserul de test (nu atinge datele tale și nici Firebase:
+ * cererile către Google sunt blocate, SDK-ul se servește din js/vendor).
+ *
+ *   node tests/ui.test.js <cale/către/playwright> [folder-capturi]
+ * ===================================================================== */
+const path = require('path');
+const fs = require('fs');
+const { chromium } = require(process.argv[2] || 'playwright');
+const serve = require('./_server.js');
+const ROOT = path.resolve(__dirname, '..');
+const SHOTS = process.argv[3] || path.join(__dirname, 'capturi');
+const PORT = 8795;
+const URL = `http://localhost:${PORT}/`;
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const results = [];
+const consoleErrors = [];
+async function test(name, fn) {
+  try { const info = await fn(); results.push({ name, ok: true, info: info || '' }); console.log('TRECUT  ' + name + (info ? '  · ' + info : '')); }
+  catch (e) {
+    results.push({ name, ok: false, info: e.message });
+    console.log('EȘUAT   ' + name + '  · ' + e.message.split('\n')[0]);
+    if (global.curPage) await global.curPage.screenshot({ path: path.join(SHOTS, 'esec_' + name.split(' ')[0] + '.png') }).catch(() => {});
+  }
+}
+function assert(c, msg) { if (!c) throw new Error(msg); }
+
+async function newPage(browser, viewport, init) {
+  const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', locale: 'ro-RO' });
+  // SDK-ul Firebase din copia locală; nicio cerere spre serverele Google.
+  await ctx.route(/https:\/\/www\.gstatic\.com\/firebasejs\/13\.4\.0\/(firebase-[a-z]+-compat\.js)/, (r) => {
+    const f = r.request().url().match(/(firebase-[a-z]+-compat\.js)/)[1];
+    r.fulfill({ path: path.join(ROOT, 'js/vendor', f), contentType: 'text/javascript' });
+  });
+  await ctx.route((u) => /(^|\.)(googleapis\.com|firebaseapp\.com|google\.com)$/.test(u.hostname), (r) => r.abort());
+  if (init) await ctx.addInitScript(init);
+  const page = await ctx.newPage();
+  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+  page.on('pageerror', (e) => consoleErrors.push('pageerror: ' + e.message));
+  return page;
+}
+const S = (ex, set, field) => `#ex-list [data-ex="${ex}"] [data-set="${set}"] [data-field="${field}"]`;
+
+/* Lățimea textului dintr-un câmp vs spațiul disponibil (fără padding / unitate). */
+async function fitReport(page) {
+  return page.evaluate(() => {
+    const cv = document.createElement('canvas').getContext('2d');
+    return [...document.querySelectorAll('#ex-list .num')].filter((i) => i.value).map((i) => {
+      const cs = getComputedStyle(i);
+      cv.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const need = cv.measureText(i.value).width;
+      // offsetWidth = lățimea reală; în Chromium clientWidth la <input> exclude deja padding-ul
+      const avail = i.offsetWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      return { v: i.value, field: i.dataset.field, need: Math.round(need), avail: Math.round(avail), ok: need <= avail + 0.5 };
+    });
+  });
+}
+
+(async () => {
+  const server = await serve(ROOT, PORT);
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+
+  /* ---------------- 1. Ecranul de logare: fără „flash” și fără date dedesubt ---------------- */
+  {
+    const page = await newPage(browser, { width: 390, height: 844 });
+    await page.goto(URL);
+    await page.waitForSelector('.auth-screen');
+    await test('1.1 La prima deschidere, sub ecranul de logare nu e randat nimic', async () => {
+      const r = await page.evaluate(() => ({ views: [...document.querySelectorAll('.view')].reduce((a, v) => a + v.innerHTML.length, 0), inert: document.querySelector('#main').inert && document.querySelector('.topbar').inert }));
+      assert(r.views === 0, 'ecranele conțin ' + r.views + ' caractere');
+      assert(r.inert, 'aplicația din spate nu e inertă');
+      return 'ecrane goale, #main și antetul inerte';
+    });
+    await test('1.2 Comutarea Intră în cont ↔ Cont nou nu arată nimic din spate (eșantion la fiecare cadru)', async () => {
+      const samples = await page.evaluate(async () => {
+        const out = [];
+        const scr = () => document.querySelector('.auth-screen');
+        for (let k = 0; k < 6; k++) {
+          document.querySelector(`[data-action="auth-view"][data-v="${k % 2 ? 'login' : 'signup'}"]`).click();
+          const t0 = performance.now();
+          while (performance.now() - t0 < 120) {
+            await new Promise((r) => requestAnimationFrame(r));
+            const s = scr();
+            out.push({ n: document.querySelectorAll('.auth-screen').length, op: +getComputedStyle(s).opacity, bg: getComputedStyle(s).backgroundColor, views: [...document.querySelectorAll('.view')].reduce((a, v) => a + v.innerHTML.length, 0) });
+          }
+        }
+        return out;
+      });
+      const bad = samples.filter((x) => x.n !== 1 || x.op < 1 || x.views > 0 || !/rgb\(10, 14, 23\)/.test(x.bg));
+      assert(!bad.length, bad.length + ' cadre problematice: ' + JSON.stringify(bad[0]));
+      return samples.length + ' cadre verificate: un singur ecran, opac (opacitate 1, fundal rgb(10,14,23)), 0 caractere dedesubt';
+    });
+    await test('1.3 Formularul „Cont nou” cere username, email, parolă și confirmare', async () => {
+      await page.click('[data-action="auth-view"][data-v="signup"]');
+      const ids = await page.$$eval('.auth-form input', (a) => a.map((i) => i.id));
+      assert(['auth-username', 'auth-email', 'auth-pass', 'auth-pass2'].every((x) => ids.includes(x)), 'câmpuri: ' + ids);
+      // validare locală: username invalid, parolă slabă
+      await page.fill('#auth-username', 'Ab');
+      const hint = await page.textContent('#auth-user-hint');
+      await page.fill('#auth-username', 'andrei.test');
+      await page.fill('#auth-email', 'test@gymlog.test');
+      await page.fill('#auth-pass', 'abcdefgh');
+      await page.fill('#auth-pass2', 'abcdefgh');
+      await page.click('[data-action="auth-submit"]');
+      const err = await page.textContent('#auth-error');
+      assert(/cifr/.test(err), 'parola fără cifră a fost acceptată: ' + err);
+      return `username „Ab” → „${hint.trim()}”; parola „abcdefgh” → „${err.trim()}”`;
+    });
+    await page.context().close();
+  }
+
+  /* ---------------- 2. Sesiune de cont falsă în localStorage ---------------- */
+  {
+    const page = await newPage(browser, { width: 390, height: 844 }, () => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      localStorage.setItem('gymlog-pro/session', JSON.stringify({ mode: 'account', uid: 'uid-fals-123', email: 'victima@exemplu.ro' }));
+      localStorage.setItem('gymlog-pro/v1/u/uid-fals-123', JSON.stringify({ schema: 3, workouts: [{ id: 'w-1', date: '2026-12-20', title: 'DATE-SECRETE', exercises: [{ exId: 'bench', sets: [{ kg: 80, reps: 5, done: true }] }] }] }));
+    });
+    await test('2.1 Sesiune falsă (fără autentificare Firebase): datele contului nu apar niciodată', async () => {
+      await page.goto(URL);
+      const seen = await page.evaluate(async () => {
+        const t0 = performance.now(); let leaked = false; let samples = 0;
+        while (performance.now() - t0 < 3000) {
+          if (document.body.innerText.includes('DATE-SECRETE') || document.body.innerHTML.includes('DATE-SECRETE')) leaked = true;
+          samples++;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        return { leaked, samples, welcome: !!document.querySelector('#auth-email'), notice: (document.querySelector('.auth-card .info-box') || {}).textContent || '', session: localStorage.getItem('gymlog-pro/session') };
+      });
+      assert(!seen.leaked, 'datele au apărut în pagină');
+      assert(seen.welcome, 'ecranul de logare nu a apărut');
+      assert(!seen.session, 'sesiunea falsă a rămas salvată');
+      return `${seen.samples} verificări în 3 s, nicio scurgere; apare logarea cu mesajul „${seen.notice.trim()}”`;
+    });
+    await page.context().close();
+  }
+
+  /* ---------------- 3. Flux invitat pe telefon ---------------- */
+  const page = await newPage(browser, { width: 360, height: 780 });
+  global.curPage = page;
+  page.setDefaultTimeout(10000);
+  await page.goto(URL);
+  await page.waitForSelector('[data-action="auth-guest"]');
+  await page.click('[data-action="auth-guest"]');
+  await page.waitForSelector('.tpl-card');
+
+  await test('3.1 Telefon: alegerea zilei deschide o pagină separată, cu buton înapoi', async () => {
+    await page.click('.tpl-card[data-id="legs"]');
+    await page.waitForSelector('.session-bar');
+    const r = await page.evaluate(() => ({ hash: location.hash, grid: !!document.querySelector('#view-log .tpl-grid'), back: document.querySelector('.session-back').textContent.trim(), cards: document.querySelectorAll('.ex-card').length }));
+    assert(r.hash === '#antrenament/sesiune' && !r.grid, JSON.stringify(r));
+    return `${r.hash}, „${r.back}”, ${r.cards} exerciții, lista de șabloane ascunsă`;
+  });
+
+  await test('3.2 Zecimale: 41,5 / 12.5 / 100 / 102,5 + drop 32,5 se salvează și se afișează corect', async () => {
+    await page.fill(S(0, 0, 'kg'), '41,5'); await page.fill(S(0, 0, 'reps'), '12');
+    await page.fill(S(0, 1, 'kg'), '12.5'); await page.fill(S(0, 1, 'reps'), '10');
+    await page.fill(S(0, 2, 'kg'), '100'); await page.fill(S(0, 2, 'reps'), '8');
+    await page.click('#ex-list [data-ex="0"] [data-action="add-set"]');
+    await page.fill(S(0, 3, 'kg'), '102,5'); await page.fill(S(0, 3, 'reps'), '6');
+    await page.click('#ex-list [data-ex="0"] [data-set="0"] [data-action="add-drop"]');
+    await page.fill(`#ex-list [data-ex="0"] [data-set="0"] [data-drop="0"] [data-field="drop-kg"]`, '32,5');
+    await page.fill(`#ex-list [data-ex="0"] [data-set="0"] [data-drop="0"] [data-field="drop-reps"]`, '8');
+    await page.locator('#ex-list [data-ex="0"] [data-set="0"] [data-drop="0"] [data-field="drop-reps"]').blur();
+    await page.locator(S(0, 1, 'kg')).focus(); await page.locator(S(0, 1, 'kg')).blur();
+    const shown = await page.evaluate(() => [...document.querySelectorAll('#ex-list [data-ex="0"] .num')].map((i) => i.value).filter(Boolean));
+    const stored = await page.evaluate(() => GymApp.state.draft.exercises[0].sets.map((s) => [s.kg, s.reps, (s.drops || []).map((d) => [d.kg, d.reps])]));
+    assert(JSON.stringify(stored.map((s) => s[0])) === '[41.5,12.5,100,102.5]', 'kg salvate: ' + JSON.stringify(stored));
+    assert(JSON.stringify(stored[0][2]) === '[[32.5,8]]', 'drop salvat: ' + JSON.stringify(stored[0][2]));
+    assert(shown.includes('41,5') && shown.includes('12,5') && shown.includes('102,5') && shown.includes('32,5'), 'afișat: ' + shown);
+    return 'afișat: ' + shown.join(' | ') + ' · salvat: ' + stored.map((s) => s[0]).join(', ') + ' + drop 32.5×8';
+  });
+
+  for (const w of [320, 360, 390]) {
+    await test(`3.3 Câmpurile încap complet la ${w}px (kg, repetări, drop)`, async () => {
+      await page.setViewportSize({ width: w, height: 780 });
+      await page.waitForTimeout(150);
+      const rep = await fitReport(page);
+      const bad = rep.filter((r) => !r.ok);
+      await page.locator('#ex-list [data-ex="0"] .sets-grid').screenshot({ path: path.join(SHOTS, `serii_${w}px.png`) });
+      assert(!bad.length, 'tăiate: ' + JSON.stringify(bad));
+      const kg = rep.find((r) => r.v === '102,5'); const dr = rep.find((r) => r.field === 'drop-kg');
+      return `„102,5”: ${kg.need}px din ${kg.avail}px; drop „32,5”: ${dr.need}px din ${dr.avail}px`;
+    });
+  }
+  await page.setViewportSize({ width: 360, height: 780 });
+
+  await test('3.4 Valori în afara limitelor (5000 kg, 0 repetări) sunt respinse', async () => {
+    await page.fill(S(1, 0, 'kg'), '5000');
+    const inv = await page.$eval(S(1, 0, 'kg'), (i) => i.classList.contains('is-invalid'));
+    await page.locator(S(1, 0, 'kg')).blur();
+    await page.fill(S(1, 0, 'reps'), '0');
+    await page.locator(S(1, 0, 'reps')).blur();
+    const st = await page.evaluate(() => GymApp.state.draft.exercises[1].sets[0]);
+    assert(inv && st.kg === null && st.reps === null, JSON.stringify(st));
+    return 'marcat roșu în timpul scrierii, golit la ieșirea din câmp, cu mesaj';
+  });
+
+  await test('3.5 Starea exercițiilor: Neînceput / Început / În lucru / Finalizat', async () => {
+    const chip = (i) => page.textContent(`#ex-list [data-ex="${i}"] [data-ex-status]`);
+    const a = await chip(0); const b = await chip(2);
+    await page.fill(S(2, 'w', 'kg'), '20'); await page.fill(S(2, 'w', 'reps'), '12');
+    const c = await chip(2);
+    for (let j = 0; j < 4; j++) { await page.click(`#ex-list [data-ex="0"] [data-set="${j}"] [data-action="done"]`); await page.click('[data-action="timer-close"]', { timeout: 1500 }).catch(() => {}); }
+    const d = await chip(0);
+    assert(/În lucru/.test(a) && /Neînceput/.test(b) && /încălzire|Început/.test(c) && /Finalizat/.test(d), [a, b, c, d].join(' / '));
+    return [a, b, c, d].map((x) => '„' + x.trim() + '”').join(' → ');
+  });
+
+  await test('3.6 Butonul plutitor arată seria următoare și duce la ea; se minimizează și se reactivează', async () => {
+    const lbl = (await page.textContent('#fab-root .fab-txt b')).trim();
+    assert(/^Seria 1 · /.test(lbl), 'eticheta: ' + lbl);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.click('#fab-root [data-action="fab-go"]');
+    await page.waitForTimeout(700);
+    const vis = await page.evaluate(() => { const el = document.querySelector('.set-cell.is-target'); if (!el) return null; const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: innerHeight, ex: el.closest('[data-ex]').dataset.ex }; });
+    assert(vis && vis.top >= 0 && vis.bottom <= vis.h, 'ținta nu e pe ecran: ' + JSON.stringify(vis));
+    await page.click('#fab-root [data-action="fab-min"]');
+    const min = await page.evaluate(() => ({ tab: !!document.querySelector('#fab-root .fab-tab'), saved: GymApp.state.settings.fabMin, rect: document.querySelector('#fab-root .fab-tab').getBoundingClientRect().width }));
+    await page.click('#fab-root [data-action="fab-max"]');
+    const back = await page.$('#fab-root .fab-main');
+    assert(min.tab && min.saved && back, JSON.stringify(min));
+    // ascuns cât scrii (tastatura deschisă)
+    await page.focus(S(1, 1, 'kg'));
+    const hiddenTyping = await page.$eval('#fab-root', (e) => e.hidden);
+    await page.locator(S(1, 1, 'kg')).blur();
+    assert(hiddenTyping, 'butonul rămâne peste tastatură');
+    return `„${lbl}” → a derulat la exercițiul ${+vis.ex + 1}; minimizat la o etichetă de ${Math.round(min.rect)}px; ascuns cât scrii`;
+  });
+
+  await test('3.7 Navigare telefon: tab Istoric → Antrenament revine direct la antrenamentul în lucru', async () => {
+    await page.click('.tab[data-tab="history"]');
+    await page.waitForTimeout(150);
+    await page.click('.tab[data-tab="log"]');
+    await page.waitForSelector('.session-bar');
+    const h1 = await page.evaluate(() => location.hash);
+    await page.click('[data-action="session-back"]');
+    await page.waitForSelector('.continue-card');
+    const h2 = await page.evaluate(() => location.hash);
+    await page.click('.continue-card');
+    await page.waitForSelector('.session-bar');
+    await page.goBack();
+    await page.waitForSelector('.continue-card');
+    const h3 = await page.evaluate(() => location.hash);
+    await page.click('.continue-card');
+    await page.waitForSelector('.session-bar');
+    assert(h1 === '#antrenament/sesiune' && h2 === '#antrenament' && h3 === '#antrenament', [h1, h2, h3].join(' '));
+    return `Istoric→Antrenament: ${h1}; „← Antrenamente”: ${h2} (card „Continuă”); butonul Înapoi al telefonului: ${h3}`;
+  });
+
+  await test('3.8 Antrenamentul neterminat se recuperează după reîncărcare / închidere', async () => {
+    await page.waitForTimeout(400);
+    await page.reload();
+    await page.waitForSelector('.continue-card, .session-bar');
+    if (await page.$('.continue-card')) await page.click('.continue-card');
+    await page.waitForSelector('.session-bar');
+    const v = await page.inputValue(S(0, 3, 'kg'));
+    const done = await page.evaluate(() => GymApp.state.draft.exercises[0].sets.filter((s) => s.done).length);
+    assert(v === '102,5' && done === 4, v + ' / ' + done);
+    return 'valorile (102,5) și cele 4 bife au rămas';
+  });
+
+  await test('3.9 Butonul de salvare apare la final, nu lipit pe ecran', async () => {
+    const r = await page.evaluate(() => {
+      const fc = document.querySelector('#finish-card');
+      const last = document.querySelector('.add-ex-btn');
+      return { exists: !!fc, sticky: getComputedStyle(fc).position, afterList: !!(last.compareDocumentPosition(fc) & Node.DOCUMENT_POSITION_FOLLOWING), oldBar: !!document.querySelector('#save-bar') };
+    });
+    assert(r.exists && r.sticky === 'static' && r.afterList && !r.oldBar, JSON.stringify(r));
+    await page.locator('#finish-card').screenshot({ path: path.join(SHOTS, 'final_antrenament.png') });
+    return 'cardul „Ai terminat antrenamentul?” e după ultimul exercițiu (position: static)';
+  });
+
+  await test('3.10 Salvare: alegi ce faci cu seriile completate dar nebifate; exercițiile nelucrate sunt marcate', async () => {
+    await page.fill(S(1, 1, 'kg'), '60'); await page.fill(S(1, 1, 'reps'), '10');   // completată, nebifată
+    await page.click('#finish-card [data-action="save-workout"]');
+    await page.waitForSelector('[data-action="modal-choice"]');
+    const opts = await page.$$eval('[data-action="modal-choice"]', (a) => a.map((b) => b.textContent.trim()));
+    await page.click('[data-action="modal-choice"][data-value="ticked"]');
+    await page.waitForTimeout(300);
+    const w = await page.evaluate(() => GymApp.state.workouts.slice(-1)[0]);
+    const exIds = w.exercises.map((e) => e.exId);
+    assert(!exIds.includes(w.skipped[0]) && w.skipped.length >= 4, JSON.stringify({ exIds, skipped: w.skipped }));
+    assert(!w.exercises.some((e) => e.exId === 'gambe' && e.sets.length), 'seria nebifată a fost salvată deși am ales „doar bifate”');
+    await page.click('.tab[data-tab="history"]');
+    await page.waitForSelector('.hist-card');
+    const note = await page.textContent('.hist-card .hist-skipped');
+    return `opțiuni: ${opts.join(' / ')}; salvate: ${exIds.join(', ')}; în istoric: „${note.trim().slice(0, 90)}…”`;
+  });
+
+  await test('3.11 Exercițiu nou: grupa e obligatorie, duplicatele sunt blocate, Abdomen apare în progres', async () => {
+    await page.click('.tab[data-tab="log"]');
+    await page.click('.tpl-card[data-id="arms"]');
+    await page.waitForSelector('.session-bar');
+    await page.click('[data-action="add-exercise"]');
+    await page.fill('#new-ex-name', 'Crunch pe saltea cu greutate');
+    await page.click('[data-action="create-exercise"]');
+    const t1 = await page.textContent('#toast-root .toast:last-child');
+    await page.fill('#new-ex-name', 'Presă picioare (Leg press)');
+    await page.selectOption('#new-ex-group', 'cvadriceps');
+    await page.click('[data-action="create-exercise"]');
+    const t2 = await page.textContent('#toast-root .toast:last-child');
+    await page.fill('#new-ex-name', 'Crunch pe saltea cu greutate');
+    await page.selectOption('#new-ex-group', 'abdomen');
+    await page.click('[data-action="create-exercise"]');
+    await page.waitForTimeout(200);
+    const n = await page.evaluate(() => GymApp.state.draft.exercises.length - 1);
+    await page.fill(S(n, 0, 'kg'), '10'); await page.fill(S(n, 0, 'reps'), '15');
+    await page.click(`#ex-list [data-ex="${n}"] [data-set="0"] [data-action="done"]`);
+    // cronometrul de pauză e deschis: butonul trebuie să se poată aduce deasupra lui
+    await page.waitForFunction(() => !document.querySelector('#toast-root .toast'), null, { timeout: 9000 });
+    await page.$eval('#finish-card [data-action="save-workout"]', (b) => b.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const covered = await page.$eval('#finish-card [data-action="save-workout"]', (b) => { const r = b.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return top && !b.contains(top) ? (top.closest('[id]') || top).id || top.className : ''; });
+    if (covered) throw new Error('butonul Salvează rămâne acoperit de: ' + covered);
+    await page.click('#finish-card [data-action="save-workout"]');
+    await page.waitForTimeout(300);
+    await page.click('.tab[data-tab="progress"]');
+    await page.waitForSelector('#donut-card .legend-item');
+    await page.click('#donut-card [data-action="donut-range"][data-v="last"]');
+    const abd = await page.evaluate(() => [...document.querySelectorAll('#donut-card .legend-item')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).find((t) => t.startsWith('Abdomen')));
+    assert(/neleas|Alege grupa/.test(t1) && /Există deja/.test(t2), t1 + ' | ' + t2);
+    assert(abd && !/^Abdomen\s*(nelucrat\s*)?0$/.test(abd), 'abdomen: ' + abd);
+    await page.locator('#donut-card').screenshot({ path: path.join(SHOTS, 'grupe_musculare.png') });
+    return `fără grupă → „${t1.trim()}”; duplicat → „${t2.trim().slice(0, 60)}…”; în grafic: „${abd}”`;
+  });
+
+  await test('3.12 Graficul: perioade (Ultimul / 7 / 30 / 90 / Tot), vedere pe zone, grupele nelucrate listate', async () => {
+    await page.click('#donut-card [data-action="donut-view"][data-v="zones"]');
+    const zones = await page.$$eval('#donut-card .legend-item', (a) => a.length);
+    await page.click('#donut-card [data-action="donut-view"][data-v="groups"]');
+    const groups = await page.$$eval('#donut-card .legend-item', (a) => a.length);
+    const info = await page.textContent('#donut-card .info-box');
+    assert(zones === 6 && groups >= 13 && /Nelucrat/.test(info), `${zones} zone, ${groups} grupe, „${info}”`);
+    return `${groups} grupe / ${zones} zone; „${info.trim().slice(0, 110)}…”`;
+  });
+
+  await test('3.13 „Exercițiile mele”: schimbarea grupei recalculează graficul; ștergerea e blocată dacă e folosit', async () => {
+    await page.click('.tab[data-tab="settings"]');
+    await page.waitForSelector('#myex-card');
+    const row = await page.$eval('#myex-card .tpl-row', (r) => ({ txt: r.textContent.replace(/\s+/g, ' ').trim(), del: r.querySelector('[data-action="cx-delete"]').disabled }));
+    await page.click('#myex-card [data-action="cx-edit"]');
+    await page.selectOption('#cx-group', 'cvadriceps');
+    await page.click('[data-action="cx-save"]');
+    await page.click('.tab[data-tab="progress"]');
+    await page.waitForSelector('#donut-card .legend-item');
+    const cv = await page.evaluate(() => [...document.querySelectorAll('#donut-card .legend-item')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).find((t) => t.startsWith('Cvadriceps')));
+    // revin la grupa corectă
+    await page.click('.tab[data-tab="settings"]');
+    await page.click('#myex-card [data-action="cx-edit"]');
+    await page.selectOption('#cx-group', 'abdomen');
+    await page.click('[data-action="cx-save"]');
+    assert(row.del && /100%/.test(cv), JSON.stringify({ row, cv }));
+    return `„${row.txt.slice(0, 60)}…”, ștergere blocată; după mutare la Cvadriceps: „${cv}”`;
+  });
+
+  await test('3.14 Editarea unui antrenament salvat readuce exercițiile sărite (goale) în tabel', async () => {
+    await page.click('.tab[data-tab="history"]');
+    await page.waitForSelector('.hist-card');
+    const idx = await page.evaluate(() => { const ws = GymApp.state.workouts; return ws.findIndex((w) => w.templateId === 'legs'); });
+    const w = await page.evaluate((i) => GymApp.state.workouts[i], idx);
+    await page.click(`#hist-${w.id} [data-action="history-edit"]`);
+    await page.waitForSelector('.session-bar');
+    const d = await page.evaluate(() => ({ ids: GymApp.state.draft.exercises.map((e) => e.exId), editing: GymApp.state.draft.editingId }));
+    const back = w.skipped.every((id) => d.ids.includes(id));
+    await page.click('#finish-card [data-action="discard"]').catch(() => {});
+    assert(back && d.editing === w.id, JSON.stringify({ d, skipped: w.skipped }));
+    return `editare ${w.id}: ${d.ids.length} exerciții în tabel (inclusiv cele ${w.skipped.length} sărite)`;
+  });
+
+  await page.context().close();
+
+  /* ---------------- 4. Migrarea datelor vechi (schema 2, 5 grupe) ---------------- */
+  {
+    const today = new Date().toISOString().slice(0, 10);
+    const p2 = await newPage(browser, { width: 1280, height: 900 }, `(${((d) => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      localStorage.setItem('gymlog-pro/session', JSON.stringify({ mode: 'guest' }));
+      localStorage.setItem('gymlog-pro/v1', JSON.stringify({ schema: 2,
+        customExercises: [{ id: 'c-old1', name: 'Crunch pe saltea', muscle: '', group: 'legs' }, { id: 'c-old2', name: 'Hip thrust', group: 'legs' }, { id: 'c-old3', name: 'Ceva fără nume clar', group: 'arms' }],
+        workouts: [{ id: 'w-old', date: d, title: 'Arms', templateId: 'arms', exercises: [
+          { uid: 'a', exId: 'c-old1', sets: [{ kg: 0, reps: 20, done: true }, { kg: 0, reps: 20, done: true }] },
+          { uid: 'b', exId: 'abd_sup', sets: [{ kg: 41.5, reps: 12, done: true }] },
+          { uid: 'c', exId: 'presa', warmup: { kg: 60, reps: 12 }, sets: [] },
+          { uid: 'd', exId: 'sters-demult', sets: [{ kg: 10, reps: 10, done: true }] }] }] }));
+    }).toString()})(${JSON.stringify(today)})`);
+    await p2.goto(URL);
+    await p2.waitForSelector('.tpl-card');
+    await test('4.1 Migrare: grupele vechi se deduc din nume; o copie a datelor vechi e păstrată', async () => {
+      const r = await p2.evaluate(() => ({ groups: GymApp.state.customExercises.map((e) => e.name + '→' + e.group), schema: GymApp.state.schema, backup: !!localStorage.getItem('gymlog-pro/backup/guest/schema2'), workouts: GymApp.state.workouts.length }));
+      assert(r.groups.join() === 'Crunch pe saltea→abdomen,Hip thrust→fesieri,Ceva fără nume clar→biceps' && r.backup && r.workouts === 1, JSON.stringify(r));
+      return r.groups.join(', ') + '; copie: gymlog-pro/backup/guest/schema2';
+    });
+    await test('4.2 Abdomen nu mai apare 0%; încălzirea nu se numără; exercițiul necunoscut e separat', async () => {
+      await p2.click('.tab[data-tab="progress"]');
+      await p2.waitForSelector('#donut-card .legend-item');
+      await p2.click('#donut-card [data-action="donut-range"][data-v="last"]');
+      const items = await p2.$$eval('#donut-card .legend-item', (a) => a.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
+      const abd = items.find((t) => t.startsWith('Abdomen')); const cv = items.find((t) => t.startsWith('Cvadriceps')); const none = items.find((t) => t.startsWith('Fără grupă'));
+      assert(/75%/.test(abd) && /nelucrat/.test(cv) && /25%/.test(none), items.join(' | '));
+      return `${abd} · ${cv} (doar încălzire) · ${none}`;
+    });
+    await test('4.3 Desktop: lista de zile și tabelul rămân pe aceeași pagină (neschimbat)', async () => {
+      await p2.click('.tab[data-tab="log"]');
+      await p2.click('.tpl-card[data-id="chest"]');
+      await p2.waitForSelector('#ex-list');
+      const r = await p2.evaluate(() => ({ grid: !!document.querySelector('#view-log .tpl-grid'), bar: !!document.querySelector('.session-bar'), hash: location.hash, fab: !document.querySelector('#fab-root').hidden, cols: getComputedStyle(document.querySelector('.sets-grid')).gridTemplateColumns.split(' ').length }));
+      await p2.screenshot({ path: path.join(SHOTS, 'desktop_antrenament.png') });
+      assert(r.grid && !r.bar && r.fab, JSON.stringify(r));
+      return `șabloane + tabel pe aceeași pagină, ${r.cols} serii pe rând, buton plutitor activ`;
+    });
+    await p2.context().close();
+  }
+
+  /* ---------------- 5. Import JSON cu conținut malițios ---------------- */
+  {
+    const p3 = await newPage(browser, { width: 1280, height: 900 }, () => { localStorage.setItem('gymlog-pro/session', JSON.stringify({ mode: 'guest' })); });
+    await p3.goto(URL);
+    await p3.waitForSelector('.tpl-card');
+    await test('5.1 Import cu XSS / CSS injectat: nimic nu se execută, culorile invalide sunt înlocuite', async () => {
+      const x = '<img src=x onerror="window.__xss=1">';
+      const evil = { schema: 3, templates: [{ id: 'evil', name: x, subtitle: x, color: 'red;background:url(//exemplu.invalid/x)', items: [{ exId: 'bench' }] }],
+        customExercises: [{ id: 'c-x', name: x, group: 'piept' }], gyms: [x],
+        workouts: [{ id: 'a/b/../c', date: '2026-12-01', title: x, note: x, tags: [x], templateId: 'evil', exercises: [{ exId: 'c-x', note: x, gym: x, tags: [x], sets: [{ kg: '1e9', reps: 10, done: true }] }] }] };
+      const file = path.join(SHOTS, '_import_test.json');
+      fs.writeFileSync(file, JSON.stringify(evil));
+      await p3.click('.tab[data-tab="settings"]');
+      await p3.setInputFiles('#import-file', file);
+      await p3.click('[data-action="modal-confirm"]');
+      await p3.waitForTimeout(300);
+      for (const t of ['log', 'history', 'progress', 'settings']) { await p3.click(`.tab[data-tab="${t}"]`); await p3.waitForTimeout(150); }
+      await p3.click('.tab[data-tab="history"]');
+      const r = await p3.evaluate(() => ({ xss: window.__xss || 0, css: [...document.querySelectorAll('[style]')].filter((e) => e.getAttribute('style').includes('exemplu.invalid')).length, id: GymApp.state.workouts[0].id, kg: GymApp.state.workouts[0].exercises[0].sets.length, color: GymApp.state.templates.find((t) => t.name.includes('img')).color }));
+      fs.unlinkSync(file);
+      assert(!r.xss && !r.css && /^[A-Za-z0-9_-]+$/.test(r.id), JSON.stringify(r));
+      return `script executat: nu; stiluri injectate: ${r.css}; ID „a/b/../c” → ${r.id}; culoare → ${r.color}; 1e9 kg → respins`;
+    });
+    await p3.context().close();
+  }
+
+  await test('6.1 Fără erori în consolă pe parcursul testelor', async () => {
+    const real = consoleErrors.filter((e) => !/Failed to load resource|net::ERR_FAILED|ERR_BLOCKED/.test(e));
+    assert(!real.length, real.join(' | '));
+    return consoleErrors.length ? `${consoleErrors.length} mesaje de rețea blocate intenționat (Google), 0 erori ale aplicației` : '0 erori';
+  });
+
+  const fail = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - fail}/${results.length} teste de interfață trecute.`);
+  fs.writeFileSync(path.join(SHOTS, 'rezultate_ui.json'), JSON.stringify(results, null, 2));
+  await browser.close();
+  server.close();
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

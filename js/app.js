@@ -23,10 +23,16 @@
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
+  const APP_VERSION = '2.0.0';
   const BASE_TITLE = document.title;
   let state = null;
-  let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name }
+  let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
   let currentTab = null;
+  let unlocked = false;          // aplicația e afișată doar după ce știm cine o folosește (invitat / cont verificat)
+  let logRoute = 'picker';       // pe telefon: 'picker' (alegi ziua) sau 'session' (pagina antrenamentului)
+  let lastRoute = { tab: null, sub: '' };
+  const mqMobile = window.matchMedia('(max-width: 767px)');
+  const isMobile = () => mqMobile.matches;
   let lastSaved = null;          // rezumatul ultimului antrenament salvat (banner)
   let autofillHintShown = false;
   // Alegeri de vizualizare valabile doar în sesiunea curentă (la redeschidere revin la implicit).
@@ -78,6 +84,7 @@
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
     sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
     dumbbell: '<path d="M7 7v10M17 7v10M3.5 9.5v5M20.5 9.5v5M7 12h10"/>',
+    list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
     warn: '<path d="M12 3.5l9 16.5H3z"/><path d="M12 10v4.5M12 17.5h.01"/>',
     save: '<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
@@ -92,11 +99,15 @@
   }
 
   /* ============================== AJUTĂTOARE STARE ============================== */
+  const EX_INDEX = new Map(D.EXERCISES.map((e) => [e.id, e]));
+  /* Un exercițiu care nu mai există (ex: creat pe alt dispozitiv, încă nesincronizat) NU mai e
+   * trecut pe ascuns la o grupă oarecare: apare ca „necunoscut” și e numărat separat. */
   function exInfo(id) {
-    return D.EXERCISES.find((e) => e.id === id) || state.customExercises.find((e) => e.id === id) || { id, name: id, muscle: '', group: 'arms' };
+    return EX_INDEX.get(id) || state.customExercises.find((e) => e.id === id) || { id, name: 'Exercițiu necunoscut', muscle: '', group: null, unknown: true };
   }
   const allExercises = () => D.EXERCISES.concat(state.customExercises);
-  const groupOf = (exId) => D.GROUPS[exInfo(exId).group] || D.GROUPS.arms;
+  const NO_GROUP = { label: 'Fără grupă', color: '#64748b' };
+  const groupOf = (exId) => D.GROUPS[exInfo(exId).group] || NO_GROUP;
   const tplById = (id) => state.templates.find((t) => t.id === id);
   const tplColor = (id) => (tplById(id) || {}).color || '#7b8cff';
   const tplName = (w) => (tplById(w.templateId) || {}).name || w.title || 'Antrenament';
@@ -142,12 +153,52 @@
   function go(tab) {
     const h = '#' + TABS[tab];
     if (location.hash === h) setTab(tab);
-    else location.hash = h; // → hashchange → setTab
+    else location.hash = h; // → hashchange → onRoute → setTab
+  }
+
+  /* #antrenament = alegerea zilei · #antrenament/sesiune = pagina antrenamentului (pe telefon) */
+  function parseHash() {
+    const [t, sub] = location.hash.slice(1).split('/');
+    return { tab: HASH_TO_TAB[t] || null, sub: sub || '' };
+  }
+  function onRoute() {
+    const { tab, sub } = parseHash();
+    const prev = lastRoute;
+    if (tab === 'log') {
+      if (sub === 'sesiune' && state.draft) logRoute = 'session';
+      else if (sub === 'sesiune') { logRoute = 'picker'; history.replaceState(null, '', '#antrenament'); }
+      else if (state.draft && isMobile() && prev.tab !== 'log') {
+        // Vii din alt tab și ai un antrenament în lucru → direct la el.
+        logRoute = 'session';
+        history.replaceState(null, '', '#antrenament/sesiune');
+      } else logRoute = 'picker';
+    }
+    lastRoute = { tab: tab || 'log', sub: logRoute === 'session' && (tab || 'log') === 'log' ? 'sesiune' : '' };
+    if (unlocked) setTab(tab || 'log');
+  }
+  /* Deschide pagina antrenamentului în lucru (pe telefon e o pagină separată, cu „înapoi”).
+   * Din lista de zile intrăm cu pushState (marcat), ca „← Antrenamente” și butonul Înapoi
+   * al telefonului să ducă exact înapoi la listă. */
+  function openSession() {
+    if (!state.draft) return;
+    if (!isMobile()) { if (currentTab !== 'log') go('log'); else renderLog(); scrollToList(); return; }
+    if (location.hash === '#antrenament/sesiune') { logRoute = 'session'; setTab('log'); return; }
+    if (currentTab === 'log' && logRoute === 'picker') { history.pushState({ gl: 'from-picker' }, '', '#antrenament/sesiune'); onRoute(); }
+    else location.hash = '#antrenament/sesiune';
+  }
+  function closeSession() {
+    if (history.state && history.state.gl === 'from-picker') { history.back(); return; }
+    history.replaceState(null, '', '#antrenament');
+    onRoute();
+  }
+  function scrollToList() {
+    requestAnimationFrame(() => { const l = $('#ex-list'); if (l) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   }
 
   function setTab(tab) {
     if (!TABS[tab]) tab = 'log';
-    const changed = tab !== currentTab;
+    if (!unlocked) return;
+    const changed = tab !== currentTab || tab === 'log';
     currentTab = tab;
     state.ui.tab = tab;
     $$('.tab').forEach((a) => {
@@ -192,19 +243,49 @@
   function renderLog() {
     const el = $('#view-log');
     const d = state.draft;
+    const mobile = isMobile();
+    if (d && mobile && logRoute === 'session') {
+      el.innerHTML = sessionBarHTML(d) + draftHTML(d);
+      Fab.update();
+      return;
+    }
     el.innerHTML = `
       <div class="page-head">
         <div>
-          <h1 class="h1">${d ? esc(d.title) : 'Antrenament nou'}</h1>
-          <p class="lead">${d
+          <h1 class="h1">${d && !mobile ? esc(d.title) : 'Antrenament nou'}</h1>
+          <p class="lead">${d && !mobile
             ? 'Completează tabelul cu <b>kg × repetări</b>. Bifează ✓ seria ca să pornească pauza. Valorile gri = ce ai făcut data trecută.'
             : 'Alege ziua de azi — exercițiile se încarcă automat, împreună cu ce ai ridicat data trecută.'}</p>
         </div>
         <button type="button" class="btn btn-sm" data-action="go" data-tab="settings" data-focus="templates-card">${icon('edit', 15)} Creează / editează șabloane</button>
       </div>
       ${lastSaved && !d ? savedBannerHTML() : ''}
+      ${d && mobile ? continueCardHTML(d) : ''}
       <div class="tpl-grid">${state.templates.map(tplCardHTML).join('')}</div>
-      ${d ? draftHTML(d) : emptyLogHTML()}`;
+      ${d ? (mobile ? '' : draftHTML(d)) : emptyLogHTML()}`;
+    Fab.update();
+  }
+
+  /* Bara de sus a paginii de antrenament (telefon): înapoi la listă + progres. */
+  function sessionBarHTML(d) {
+    const st = draftStats();
+    return `<div class="session-bar">
+      <button type="button" class="session-back" data-action="session-back" aria-label="Înapoi la lista de antrenamente">${icon('left', 18)}<span>Antrenamente</span></button>
+      <span class="tpl-badge session-title" style="--c:${esc(tplColor(d.templateId))}">${esc(d.title)}</span>
+      <span class="session-prog" data-draft-prog title="Serii bifate">${st.done}/${st.total}</span>
+    </div>`;
+  }
+
+  /* Pe telefon, în lista de zile: cardul care te duce înapoi la antrenamentul în lucru. */
+  function continueCardHTML(d) {
+    const st = draftStats();
+    const mins = draftMinutes(d);
+    return `<button type="button" class="continue-card" style="--c:${esc(tplColor(d.templateId))}" data-action="open-session">
+      <span class="cc-ico">${icon('dumbbell', 20)}</span>
+      <span class="cc-main"><span class="cc-title">Continuă: ${esc(d.title)}</span>
+        <span class="cc-sub">${d.editingId ? 'Editezi un antrenament salvat · ' : 'În lucru · '}${st.done}/${st.total} serii bifate${mins ? ' · ' + mins + ' min' : ''}</span></span>
+      <span class="cc-go">${icon('right', 18)}</span>
+    </button>`;
   }
 
   function tplCardHTML(t, i) {
@@ -246,39 +327,56 @@
     const color = tplColor(d.templateId);
     const orig = d.editingId ? state.workouts.find((w) => w.id === d.editingId) : null;
     return `
-      <div class="card draft-head mt-5">
+      <div class="card draft-head ${isMobile() ? 'mt-3' : 'mt-5'}">
         <div class="flex flex-wrap items-center gap-3">
-          <span class="tpl-badge" style="--c:${esc(color)}">${esc(d.title)}</span>
+          ${isMobile() ? '' : `<span class="tpl-badge" style="--c:${esc(color)}">${esc(d.title)}</span>`}
           ${orig ? `<span class="badge badge-new">${icon('edit', 13)} Editezi antrenamentul din ${fmtDate(orig.date)}</span>` : ''}
-          <span class="text-sm muted">${U.plural(d.exercises.length, 'exercițiu', 'exerciții')}</span>
+          <span class="text-sm muted" data-draft-stats>${draftStatsText()}</span>
           <label class="flex items-center gap-2 ml-auto text-sm muted">${icon('calendar', 16)} Data
-            <input type="date" class="input input-sm w-auto" data-draft="date" value="${esc(d.date)}" aria-label="Data antrenamentului">
+            <input type="date" class="input input-sm w-auto" data-draft="date" value="${esc(d.date)}" max="${U.addDays(U.today(), 1)}" aria-label="Data antrenamentului">
           </label>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="foot-label">${icon('note', 13)} Notă antrenament</span>
           <div class="chip-row">${D.NOTE_TAGS.map((t) => `<button type="button" class="chip ${d.tags.includes(t) ? 'is-on' : ''}" data-action="wtag" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-          <input class="input input-sm flex-1 min-w-[180px]" data-draft="note" placeholder="Ex: am dormit puțin, sală aglomerată…" value="${esc(d.note)}" aria-label="Notă antrenament">
+          <input class="input input-sm flex-1 min-w-[180px]" data-draft="note" maxlength="2000" placeholder="Ex: am dormit puțin, sală aglomerată…" value="${esc(d.note)}" aria-label="Notă antrenament">
         </div>
       </div>
       <div class="ex-list mt-4" id="ex-list">${d.exercises.map(exCardHTML).join('')}</div>
       <button type="button" class="add-ex-btn" data-action="add-exercise">${icon('plus', 18)} Adaugă exercițiu</button>
-      <div class="save-bar" id="save-bar">${saveBarInner()}</div>`;
+      <div id="finish-slot">${finishCardHTML()}</div>`;
   }
+
+  /* Starea unui exercițiu din antrenamentul în lucru:
+   *   neînceput  – nicio valoare
+   *   început    – are doar încălzire / valori incomplete, dar nicio serie de lucru
+   *   în lucru   – are serii de lucru, nu toate bifate
+   *   finalizat  – toate seriile completate sunt bifate (seriile goale rămase nu contează) */
+  function exStatus(wex) {
+    const valid = wex.sets.filter(pairOk);
+    const half = wex.sets.filter((s) => !pairOk(s) && (isNum(s.kg) || isNum(s.reps)));
+    const anyInput = valid.length || half.length || isNum(wex.warmup.kg) || isNum(wex.warmup.reps) || wex.warmup.done;
+    if (!anyInput) return { key: 'neinceput', label: 'Neînceput' };
+    if (!valid.length) return { key: 'inceput', label: pairOk(wex.warmup) ? 'Doar încălzire' : 'Început · fără serii' };
+    const ticked = valid.filter((x) => x.done).length;
+    if (ticked === valid.length && !half.length) return { key: 'gata', label: 'Finalizat · ' + U.plural(valid.length, 'serie', 'serii') };
+    return { key: 'lucru', label: `În lucru · ${ticked}/${valid.length} bifate` };
+  }
+  const statusChipHTML = (wex) => { const st = exStatus(wex); return `<span class="ex-status st-${st.key}" data-ex-status>${esc(st.label)}</span>`; };
 
   function exCardHTML(wex, i) {
     const info = exInfo(wex.exId);
     const g = groupOf(wex.exId);
     const n = state.draft.exercises.length;
     const ref = getRef(wex);
-    const complete = wex.sets.length > 0 && wex.sets.every((s) => s.done);
+    const complete = exStatus(wex).key === 'gata';
     return `<article class="ex-card ${complete ? 'is-complete' : ''}" data-ex="${i}" style="--c:${g.color}">
       <header class="ex-head">
         <div class="ex-title-row">
           <span class="ex-idx">${i + 1}</span>
           <div class="ex-title min-w-0">
             <h3 class="ex-name">${esc(info.name)}</h3>
-            <div class="ex-muscle">${esc(info.muscle || g.label)} · ${esc(g.label)}</div>
+            <div class="ex-muscle">${esc(info.muscle || g.label)}${info.muscle && !info.muscle.toLowerCase().includes(g.label.toLowerCase()) ? ' · ' + esc(g.label) : ''}${info.bodyweight ? ' · cu greutatea corpului' : ''} ${statusChipHTML(wex)}</div>
           </div>
           <div class="ex-tools">
             <select class="select gym-select ${wex.gym !== 'General' ? 'is-custom' : ''}" data-field="gym" aria-label="Sală / aparat" title="Sala sau aparatul (contează la scripeți)">
@@ -297,13 +395,13 @@
       </header>
       <div class="sets-grid">
         ${cellHTML(wex, 'w', wex.warmup, ref)}
-        ${wex.sets.map((s, j) => cellHTML(wex, j, s, ref)).join('')}
+        ${wex.sets.map((st, j) => cellHTML(wex, j, st, ref)).join('')}
         <button type="button" class="add-set" data-action="add-set">${icon('plus', 18)}<span>Adaugă serie</span></button>
       </div>
       <footer class="ex-foot">
         <span class="foot-label">${icon('note', 13)} Notiță</span>
         <div class="chip-row">${D.NOTE_TAGS.map((t) => `<button type="button" class="chip ${wex.tags.includes(t) ? 'is-on' : ''}" data-action="tag" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-        <input class="input note-input" data-field="note" placeholder="Text liber…" value="${esc(wex.note)}" aria-label="Notiță exercițiu">
+        <input class="input note-input" data-field="note" maxlength="2000" placeholder="Text liber…" value="${esc(wex.note)}" aria-label="Notiță exercițiu">
       </footer>
     </article>`;
   }
@@ -359,25 +457,29 @@
   /* Durata antrenamentului în lucru, de la prima serie bifată (minute). */
   const draftMinutes = (d) => (d && d.firstDoneAt ? Math.max(1, Math.round((Date.now() - d.firstDoneAt) / 60000)) : null);
 
+  /* O serie: eticheta, kg × repetări, bifa, drop-set-urile și insigna de progres.
+   * Pe telefon devine un rând (S1 | kg × rep | ✓) — câmpurile au loc pentru valori ca 102,5. */
   function cellHTML(wex, key, set, ref) {
     const isW = key === 'w';
     const rset = refSet(ref, key);
     const label = isW ? 'Încălzire' : 'Seria ' + (key + 1);
+    const short = isW ? 'Înc.' : 'S' + (key + 1);
+    const bwEx = !!exInfo(wex.exId).bodyweight;
     const bw = isW && set.bw;
-    const phKg = rset && pairOk(rset) ? (rset.bw ? '0' : num(rset.kg || 0)) : '–';
+    const phKg = rset && pairOk(rset) ? (rset.bw ? '0' : num(rset.kg || 0)) : (bwEx ? 'liber' : '–');
     const phReps = rset && pairOk(rset) ? rset.reps : '–';
     return `<div class="set-cell ${isW ? 'is-warmup' : ''} ${set.done ? 'is-done' : ''}" data-set="${key}">
-      <div class="cell-head">
-        <span class="cell-label">${label}</span>
+      <div class="cell-label-wrap">
+        <span class="cell-label"><span class="cl-long">${label}</span><span class="cl-short" aria-hidden="true">${short}</span></span>
         ${isW ? '' : `<button type="button" class="icon-btn xs danger" data-action="remove-set" title="Șterge seria" aria-label="Șterge ${label}">${icon('x', 12)}</button>`}
-        <button type="button" class="check-btn ${set.done ? 'is-on' : ''}" data-action="done" aria-pressed="${set.done}" title="${set.done ? 'Seria e bifată (apasă ca să o debifezi)' : 'Bifează seria și pornește pauza'}" aria-label="Bifează ${label}">${icon('check', 16)}</button>
       </div>
       <div class="pair">
-        <label class="num-wrap"><input class="num" data-field="kg" inputmode="decimal" autocomplete="off" placeholder="${bw ? 'liber' : phKg}" value="${bw ? '' : fmtInput(set.kg)}" ${bw ? 'disabled' : ''} aria-label="${label}: kilograme"><span class="unit">kg</span></label>
+        <label class="num-wrap"><input class="num" data-field="kg" inputmode="decimal" enterkeyhint="next" autocomplete="off" maxlength="7" placeholder="${bw ? 'liber' : phKg}" value="${bw ? '' : fmtInput(set.kg)}" ${bw ? 'disabled' : ''} aria-label="${label}: kilograme"><span class="unit">kg</span></label>
         <span class="times">×</span>
-        <label class="num-wrap"><input class="num" data-field="reps" inputmode="numeric" autocomplete="off" placeholder="${phReps}" value="${isNum(set.reps) ? set.reps : ''}" aria-label="${label}: repetări"><span class="unit">rep</span></label>
+        <label class="num-wrap"><input class="num" data-field="reps" inputmode="numeric" enterkeyhint="next" autocomplete="off" maxlength="3" placeholder="${phReps}" value="${isNum(set.reps) ? set.reps : ''}" aria-label="${label}: repetări"><span class="unit">rep</span></label>
       </div>
-      ${(set.drops || []).map((dp, j) => dropHTML(dp, j, rset)).join('')}
+      <button type="button" class="check-btn ${set.done ? 'is-on' : ''}" data-action="done" aria-pressed="${set.done}" title="${set.done ? 'Seria e bifată (apasă ca să o debifezi)' : 'Bifează seria și pornește pauza'}" aria-label="Bifează ${label}">${icon('check', 16)}</button>
+      ${(set.drops || []).length ? `<div class="drops">${set.drops.map((dp, j) => dropHTML(dp, j, rset)).join('')}</div>` : ''}
       <div class="cell-foot">
         ${isW
           ? `<label class="bw-toggle"><input type="checkbox" data-field="bw" ${set.bw ? 'checked' : ''}> La liber / 0 kg</label>`
@@ -391,10 +493,10 @@
     const rd = rset && rset.drops && rset.drops[j];
     return `<div class="drop-row" data-drop="${j}">
       <span class="drop-arrow" title="Drop-set">↳</span>
-      <label class="num-wrap"><input class="num" data-field="drop-kg" inputmode="decimal" autocomplete="off" placeholder="${rd ? num(rd.kg) : '–'}" value="${fmtInput(dp.kg)}" aria-label="Drop ${j + 1}: kilograme"><span class="unit">kg</span></label>
+      <label class="num-wrap"><input class="num" data-field="drop-kg" inputmode="decimal" enterkeyhint="next" autocomplete="off" maxlength="7" placeholder="${rd && isNum(rd.kg) ? num(rd.kg) : '–'}" value="${fmtInput(dp.kg)}" aria-label="Drop ${j + 1}: kilograme"><span class="unit">kg</span></label>
       <span class="times">×</span>
-      <label class="num-wrap"><input class="num" data-field="drop-reps" inputmode="numeric" autocomplete="off" placeholder="${rd ? rd.reps : '–'}" value="${isNum(dp.reps) ? dp.reps : ''}" aria-label="Drop ${j + 1}: repetări"><span class="unit">rep</span></label>
-      <button type="button" class="icon-btn xs danger" data-action="remove-drop" title="Șterge drop-ul" aria-label="Șterge drop-ul">${icon('x', 12)}</button>
+      <label class="num-wrap"><input class="num" data-field="drop-reps" inputmode="numeric" enterkeyhint="next" autocomplete="off" maxlength="3" placeholder="${rd && isNum(rd.reps) ? rd.reps : '–'}" value="${isNum(dp.reps) ? dp.reps : ''}" aria-label="Drop ${j + 1}: repetări"><span class="unit">rep</span></label>
+      <button type="button" class="icon-btn xs danger" data-action="remove-drop" title="Șterge drop-ul" aria-label="Șterge drop-ul ${j + 1}">${icon('x', 12)}</button>
     </div>`;
   }
 
@@ -418,35 +520,63 @@
   function draftStats() {
     let total = 0; let done = 0; let vol = 0;
     for (const wex of state.draft.exercises) {
-      for (const s of wex.sets) {
+      for (const st of wex.sets) {
         total += 1;
-        if (s.done) done += 1;
-        if (pairOk(s)) {
-          vol += (s.kg || 0) * s.reps;
-          for (const dp of s.drops || []) if (pairOk(dp)) vol += (dp.kg || 0) * dp.reps;
+        if (st.done) done += 1;
+        if (pairOk(st)) {
+          vol += (st.kg || 0) * st.reps;
+          for (const dp of st.drops || []) if (pairOk(dp)) vol += (dp.kg || 0) * dp.reps;
         }
       }
     }
     return { total, done, vol };
   }
-
-  function saveBarInner() {
-    const s = draftStats();
-    const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
-    const editing = !!state.draft.editingId;
+  function draftStatsText() {
+    const st = draftStats();
     const mins = draftMinutes(state.draft);
-    return `<div class="save-stats">
-        <div class="progress-mini" aria-hidden="true"><span style="width:${pct}%"></span></div>
-        <span><b>${s.done}/${s.total}</b> serii bifate</span>
-        ${mins ? `<span class="save-dur" title="Durata, de la prima serie bifată">${icon('timer', 14)} <b data-duration>${mins}</b> min</span>` : ''}
-        <span class="hide-sm">· <b>${num(Math.round(s.vol))}</b> kg ridicate</span>
-      </div>
-      <div class="flex items-center gap-2">
-        <button type="button" class="btn btn-ghost btn-sm" data-action="discard">${editing ? 'Anulează' : 'Renunță'}</button>
-        <button type="button" class="btn btn-primary" data-action="save-workout">${icon('save', 16)}<span>${editing ? 'Salvează modificările' : 'Salvează<span class="hidden sm:inline"> antrenamentul</span>'}</span></button>
-      </div>`;
+    return `${U.plural(state.draft.exercises.length, 'exercițiu', 'exerciții')} · <b>${st.done}/${st.total}</b> serii bifate${mins ? ` · <b data-duration>${mins}</b> min` : ''} · <b>${num(Math.round(st.vol))}</b> kg`;
   }
-  const updateSaveBar = () => { const el = $('#save-bar'); if (el) el.innerHTML = saveBarInner(); };
+
+  /* Cardul de la finalul antrenamentului: rezumat + Salvează / Renunță (nu mai stă lipit pe ecran). */
+  function finishCardHTML() {
+    const d = state.draft;
+    const st = draftStats();
+    const editing = !!d.editingId;
+    const mins = draftMinutes(d);
+    const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
+    const unworked = d.exercises.filter((e) => ['neinceput', 'inceput'].includes(exStatus(e).key));
+    return `<section class="finish-card" id="finish-card" aria-label="Finalizează antrenamentul">
+      <div class="fc-head">
+        <span class="fc-ico">${icon('flag', 20)}</span>
+        <div class="min-w-0"><h3 class="fc-title">${editing ? 'Gata cu modificările?' : 'Ai terminat antrenamentul?'}</h3>
+          <p class="fc-sub">${st.done === st.total && st.total ? 'Toate seriile sunt bifate — salvează ca să apară în istoric și în progres.' : 'Poți salva oricând; seriile goale nu se salvează.'}</p></div>
+      </div>
+      <div class="fc-stats">
+        <div class="stat-box"><div class="v">${st.done}/${st.total}</div><div class="l">serii bifate</div><div class="progress-mini mt-2" aria-hidden="true"><span style="width:${pct}%"></span></div></div>
+        <div class="stat-box"><div class="v">${mins ? mins + ' min' : '–'}</div><div class="l">durată</div></div>
+        <div class="stat-box"><div class="v">${num(Math.round(st.vol))}</div><div class="l">kg ridicate</div></div>
+      </div>
+      ${unworked.length ? `<p class="fc-note">${icon('info', 14)} <span><b>Fără serii de lucru:</b> ${unworked.map((e) => esc(shortName(exInfo(e.exId).name))).join(', ')} — ${unworked.length === 1 ? 'va fi trecut' : 'vor fi trecute'} în istoric ca <b>planificate, nelucrate</b> și nu se numără la progres.</span></p>` : ''}
+      <div class="fc-actions">
+        <button type="button" class="btn btn-ghost" data-action="discard">${editing ? 'Anulează' : 'Renunță'}</button>
+        <button type="button" class="btn btn-primary btn-lg" data-action="save-workout">${icon('save', 17)}<span>${editing ? 'Salvează modificările' : 'Salvează antrenamentul'}</span></button>
+      </div>
+      <p class="fc-hint">${icon('check', 13)} Tot ce completezi se păstrează automat pe dispozitiv — poți închide aplicația și continui mai târziu.</p>
+    </section>`;
+  }
+  /* Actualizează rezumatele (fără să redesenez câmpurile în care scrii). */
+  function updateDraftUI() {
+    if (!state.draft) return;
+    const st = draftStats();
+    $$('[data-draft-stats]').forEach((e) => { e.innerHTML = draftStatsText(); });
+    $$('[data-draft-prog]').forEach((e) => { e.textContent = st.done + '/' + st.total; });
+    const slot = $('#finish-slot');
+    if (slot) slot.innerHTML = finishCardHTML();
+    Fab.update();
+  }
+  const updateSaveBar = updateDraftUI;
+  /* „Presă picioare (Leg press)” → „Presă picioare” (pentru etichete scurte). */
+  const shortName = (name) => String(name).replace(/\s*\(.*\)\s*$/, '').replace(/\s+—.*$/, '');
 
   function rerenderEx(exIdx, focusSel) {
     const card = $('#ex-list [data-ex="' + exIdx + '"]');
@@ -500,15 +630,16 @@
     state.draft = { id: null, editingId: null, date: date || U.today(), templateId, title, tags: [], note: '', exercises: [], createdAt: Date.now() };
     items.forEach((it) => state.draft.exercises.push(newDraftExercise(it.exId, it.gym)));
     commit();
+    if (isMobile()) { openSession(); window.scrollTo(0, 0); return; }
     if (currentTab === 'log') renderLog(); else go('log');
-    if (window.innerWidth < 768) requestAnimationFrame(() => { const l = $('#ex-list'); if (l) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    scrollToList();
   }
 
   async function startTemplate(id) {
     const t = tplById(id);
     if (!t) return;
     const d = state.draft;
-    if (d && d.templateId === id && !d.editingId) { const l = $('#ex-list'); if (l) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    if (d && d.templateId === id && !d.editingId) { if (isMobile()) openSession(); else scrollToList(); return; }
     if (draftHasData(d)) {
       const ok = await confirmModal({
         title: 'Înlocuiești antrenamentul început?',
@@ -559,8 +690,25 @@
   async function saveWorkout() {
     const d = state.draft;
     if (!d) return;
-    const exercises = d.exercises.map(cleanEx).filter(Boolean);
+    let exercises = d.exercises.map(cleanEx).filter(Boolean);
     if (!exercises.length) { toast('Completează cel puțin o serie (kg × repetări) înainte de salvare.', 'warn'); return; }
+    // Serii completate, dar nebifate: le salvăm sau nu? (bifa = „am făcut seria”)
+    const ticked = exercises.reduce((a, e) => a + e.sets.filter((x) => x.done).length, 0);
+    const unticked = exercises.reduce((a, e) => a + e.sets.filter((x) => !x.done).length, 0);
+    if (unticked && ticked) {
+      const choice = await choiceModal({
+        title: 'Serii completate, dar nebifate',
+        message: `Ai ${U.plural(unticked, 'serie completată', 'serii completate')} (kg × repetări) pe care nu ${unticked === 1 ? 'ai bifat-o' : 'le-ai bifat'}. Ce salvez?`,
+        options: [
+          { value: 'all', text: 'Salvează toate seriile completate', primary: true },
+          { value: 'ticked', text: 'Doar seriile bifate' },
+        ],
+      });
+      if (!choice) return;
+      if (choice === 'ticked') {
+        exercises = exercises.map((e) => Object.assign({}, e, { sets: e.sets.filter((x) => x.done) })).filter((e) => e.sets.length || e.warmup);
+      }
+    }
     const halfDone = d.exercises.reduce((a, e) => a + [e.warmup, ...e.sets].filter((s) => isNum(s.kg) && !isNum(s.reps)).length, 0);
     if (halfDone) {
       const ok = await confirmModal({
@@ -575,6 +723,8 @@
     const w = {
       id: d.editingId || 'w-' + U.uid(), date: d.date, templateId: d.templateId, title: d.title,
       tags: d.tags.slice(), note: (d.note || '').trim(), exercises,
+      // exercițiile planificate fără nicio serie de lucru (apar în istoric ca „nelucrate”)
+      skipped: Array.from(new Set(d.exercises.map((e) => e.exId).filter((id) => !exercises.some((x) => x.exId === id && x.sets.length)))),
       // durata: de la prima serie bifată până acum; la editare se păstrează durata inițială
       durationMin: orig ? (orig.durationMin || null) : draftMinutes(d),
       createdAt: orig ? orig.createdAt : now, updatedAt: now,
@@ -587,6 +737,7 @@
     lastSaved = { id: w.id, title: tplName(w), date: w.date, exercises: exercises.length, sets: St.workoutSetCount(w), volume: St.workoutVolume(w), prs };
     S.saveNow(state);
     setSaveStatus('saved');
+    if (isMobile() && logRoute === 'session') { logRoute = 'picker'; history.replaceState(null, '', '#antrenament'); lastRoute = { tab: 'log', sub: '' }; }
     renderLog();
     window.scrollTo({ top: 0, behavior: 'smooth' });
     toast(prs ? `Antrenament salvat — ${U.plural(prs, 'record nou', 'recorduri noi')}!` : 'Antrenament salvat.', 'success');
@@ -602,6 +753,7 @@
     state.draft = null;
     clearCaches();
     commit();
+    if (logRoute === 'session') { logRoute = 'picker'; history.replaceState(null, '', '#antrenament'); lastRoute = { tab: 'log', sub: '' }; }
     renderLog();
   }
 
@@ -630,35 +782,56 @@
   const normTxt = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   function pickerListHTML(q) {
     const inDraft = new Set(state.draft ? state.draft.exercises.map((e) => e.exId) : []);
-    const nq = normTxt(q);
+    const nq = normTxt(q).trim();
+    const words = nq.split(/\s+/).filter(Boolean);
+    const match = (e) => { if (!words.length) return true; const t = normTxt(e.name + ' ' + (e.muscle || '') + ' ' + (e.aka || '') + ' ' + D.GROUPS[e.group].label); return words.every((w) => t.includes(w)); };
     const html = D.GROUP_ORDER.map((g) => {
-      const items = allExercises().filter((e) => e.group === g && (!nq || normTxt(e.name + ' ' + e.muscle).includes(nq)));
+      const items = allExercises().filter((e) => e.group === g && match(e));
       if (!items.length) return '';
-      return `<div class="picker-group"><h4><i style="background:${D.GROUPS[g].color}"></i>${D.GROUPS[g].label}</h4>
-        <div class="picker-grid">${items.map((e) => `<button type="button" class="picker-item ${inDraft.has(e.id) ? 'is-in' : ''}" data-action="pick-exercise" data-id="${esc(e.id)}"><span>${esc(e.name)}</span><small>${esc(e.muscle || '')}${inDraft.has(e.id) ? ' · deja în tabel' : ''}${e.custom ? ' · personalizat' : ''}</small></button>`).join('')}</div></div>`;
+      // ale tale primele, apoi alfabetic
+      items.sort((a, b) => (b.custom ? 1 : 0) - (a.custom ? 1 : 0) || a.name.localeCompare(b.name, 'ro'));
+      return `<div class="picker-group"><h4><i style="background:${D.GROUPS[g].color}"></i>${D.GROUPS[g].label} <small class="muted">${items.length}</small></h4>
+        <div class="picker-grid">${items.map((e) => `<button type="button" class="picker-item ${inDraft.has(e.id) ? 'is-in' : ''}" data-action="pick-exercise" data-id="${esc(e.id)}"><span>${esc(e.name)}</span><small>${esc(e.muscle || D.GROUPS[e.group].label)}${e.bodyweight ? ' · corp' : ''}${inDraft.has(e.id) ? ' · deja în tabel' : ''}${e.custom ? ' · creat de tine' : ''}</small></button>`).join('')}</div></div>`;
     }).join('');
     return html || '<p class="muted text-center py-6">Niciun exercițiu găsit — îl poți crea mai jos.</p>';
   }
+  const groupOptionsHTML = (sel) => `<option value="" ${sel ? '' : 'selected'} disabled>Alege grupa…</option>` +
+    D.ZONE_ORDER.map((z) => `<optgroup label="${D.ZONES[z].label}">${D.GROUP_ORDER.filter((g) => D.GROUPS[g].zone === z).map((g) => `<option value="${g}" ${g === sel ? 'selected' : ''}>${D.GROUPS[g].label}</option>`).join('')}</optgroup>`).join('');
   function openExercisePicker() {
     openModal({
       title: 'Adaugă exercițiu în tabel',
       size: 'lg',
       body: `<label class="relative block mb-4">
           <span class="absolute left-3 top-1/2 -translate-y-1/2 muted">${icon('search', 16)}</span>
-          <input class="input pl-9" id="picker-search" placeholder="Caută… (ex: presă, biceps, scripete)" autocomplete="off">
+          <input class="input pl-9" id="picker-search" type="search" placeholder="Caută în română sau engleză… (ex: fluturări, leg curl, abdomen)" autocomplete="off" enterkeyhint="search">
         </label>
         <div id="picker-list">${pickerListHTML('')}</div>
         <div class="stat-box mt-2">
           <div class="font-bold text-sm mb-2">Nu găsești exercițiul? Creează-l:</div>
-          <div class="grid sm:grid-cols-[1fr_170px_auto] gap-2">
-            <input class="input input-sm" id="new-ex-name" placeholder="Nume exercițiu (ex: Hip thrust)" autocomplete="off">
-            <select class="select select-sm" id="new-ex-group" aria-label="Grupa musculară">${D.GROUP_ORDER.map((g) => `<option value="${g}">${D.GROUPS[g].label}</option>`).join('')}</select>
-            <button type="button" class="btn btn-sm btn-primary" data-action="create-exercise">${icon('plus', 14)} Creează și adaugă</button>
+          <div class="grid sm:grid-cols-[1fr_180px] gap-2">
+            <input class="input input-sm" id="new-ex-name" maxlength="60" placeholder="Nume exercițiu (ex: Presă unilaterală)" autocomplete="off">
+            <select class="select select-sm" id="new-ex-group" aria-label="Grupa musculară" required>${groupOptionsHTML('')}</select>
           </div>
+          <div class="flex flex-wrap items-center gap-3 mt-2">
+            <label class="bw-toggle"><input type="checkbox" id="new-ex-bw"> Cu greutatea corpului</label>
+            <button type="button" class="btn btn-sm btn-primary ml-auto" data-action="create-exercise">${icon('plus', 14)} Creează și adaugă</button>
+          </div>
+          <p class="field-hint mt-2" id="new-ex-hint">Grupa contează: după ea se calculează progresul pe grupe musculare.</p>
         </div>`,
       footer: '<button type="button" class="btn" data-action="modal-close">Închide</button>',
     });
-    setTimeout(() => { const i = $('#picker-search'); if (i) i.focus(); }, 30);
+    if (!isMobile()) setTimeout(() => { const i = $('#picker-search'); if (i) i.focus(); }, 30);
+  }
+  /* Validează un exercițiu nou / redenumit: nume, grupă, duplicate (în catalog sau în ale tale). */
+  function exerciseProblem(name, group, exceptId) {
+    const n = (name || '').trim();
+    if (n.length < 2) return 'Scrie un nume de cel puțin 2 caractere.';
+    if (n.length > 60) return 'Numele are maxim 60 de caractere.';
+    if (!D.GROUPS[group]) return 'Alege grupa musculară — după ea se calculează progresul.';
+    const key = normTxt(n).replace(/\s+/g, ' ');
+    const dup = allExercises().find((e) => e.id !== exceptId && (normTxt(e.name).replace(/\s+/g, ' ') === key || normTxt(shortName(e.name)).replace(/\s+/g, ' ') === key));
+    if (dup) return `Există deja „${dup.name}”${dup.custom ? ' (creat de tine)' : ''} — caută-l în listă.`;
+    return '';
   }
   function addExerciseToDraft(exId) {
     state.draft.exercises.push(newDraftExercise(exId));
@@ -711,6 +884,7 @@
     isOpen() { return this.el.classList.contains('is-open'); },
     open() {
       this.el.classList.add('is-open');
+      Fab.update();
       this.el.setAttribute('aria-hidden', 'false');
       if (!this.iv) this.iv = setInterval(() => this.tick(), 200);
     },
@@ -734,6 +908,7 @@
     close() {
       this.running = false; this.finished = false;
       this.el.classList.remove('is-open', 'is-finished', 'is-paused');
+      Fab.update();
       this.el.setAttribute('aria-hidden', 'true');
       clearInterval(this.iv); this.iv = null;
       document.title = BASE_TITLE;
@@ -897,6 +1072,8 @@
       return `<span class="hist-ex-item ${isPr ? 'is-pr' : ''}">${isPr ? icon('trophy', 13, 't-gold') : ''}${esc(exInfo(wex.exId).name)}${gym} <b>${val}</b></span>`;
     }).join('');
     const notes = [...(w.tags || []), w.note].filter(Boolean);
+    const skipped = (w.skipped || []).filter((id) => !w.exercises.some((e) => e.exId === id));
+    const warmOnly = w.exercises.filter((e) => !St.workSets(e).length);
     return `<article class="card hist-card" id="hist-${esc(w.id)}">
       <div class="hist-top">
         <span class="tpl-badge" style="--c:${esc(tplColor(w.templateId))}">${esc(tplName(w))}</span>
@@ -915,6 +1092,7 @@
         ${w.durationMin ? `<span>${icon('timer', 14)} <b>${w.durationMin}</b> min</span>` : ''}
       </div>
       <div class="hist-ex">${exHTML}</div>
+      ${skipped.length || warmOnly.length ? `<div class="hist-skipped">${icon('info', 13)} <span>${skipped.length ? `<b>Planificat, nelucrat:</b> ${skipped.map((id) => esc(shortName(exInfo(id).name))).join(', ')}` : ''}${skipped.length && warmOnly.length ? ' · ' : ''}${warmOnly.length ? `<b>Doar încălzire:</b> ${warmOnly.map((e) => esc(shortName(exInfo(e.exId).name))).join(', ')}` : ''}</span></div>` : ''}
       ${notes.length ? `<div class="hist-note">${icon('note', 13)} ${esc(notes.join(' · '))}</div>` : ''}
     </article>`;
   }
@@ -933,7 +1111,10 @@
       e.sets.forEach((s) => { s.drops = s.drops || []; });
       if (!e.sets.length) e.sets.push(emptySet());
     });
+    delete d.skipped;
     state.draft = d;
+    // exercițiile sărite revin în tabel (goale), ca să le poți completa (după ce draftul există: referința „data trecută” depinde de dată)
+    (w.skipped || []).forEach((id) => { if (!d.exercises.some((e) => e.exId === id)) d.exercises.push(newDraftExercise(id)); });
     lastSaved = null;
     clearCaches();
     commit();
@@ -947,7 +1128,9 @@
       const ok = await confirmModal({ title: 'Înlocuiești antrenamentul început?', message: 'Valorile nesalvate din tabel se vor pierde.', confirmText: 'Da, continuă', danger: true });
       if (!ok) return;
     }
-    createDraft({ templateId: w.templateId, title: tplName(w), items: w.exercises.map((e) => ({ exId: e.exId, gym: e.gym })) });
+    const items = w.exercises.map((e) => ({ exId: e.exId, gym: e.gym }));
+    (w.skipped || []).forEach((id) => { if (!items.some((it) => it.exId === id)) items.push({ exId: id, gym: null }); });
+    createDraft({ templateId: w.templateId, title: tplName(w), items });
   }
 
   async function deleteWorkout(id) {
@@ -1048,10 +1231,10 @@
     const prs = St.prHistory(ws, sel, gymSel);
     const prCount = prs.filter((p) => p.type !== 'base').length;
 
-    const options = D.GROUP_ORDER.map((g) => {
-      const list = exIds.filter((id) => exInfo(id).group === g).sort((a, b) => exInfo(a).name.localeCompare(exInfo(b).name, 'ro'));
+    const options = D.GROUP_ORDER.concat(['__none']).map((g) => {
+      const list = exIds.filter((id) => (g === '__none' ? !D.GROUPS[exInfo(id).group] : exInfo(id).group === g)).sort((a, b) => exInfo(a).name.localeCompare(exInfo(b).name, 'ro'));
       if (!list.length) return '';
-      return `<optgroup label="${D.GROUPS[g].label}">${list.map((id) => {
+      return `<optgroup label="${g === '__none' ? 'Fără grupă' : D.GROUPS[g].label}">${list.map((id) => {
         const n = idx.get(id).filter((e) => e.hasWork).length;
         return `<option value="${esc(id)}" ${id === sel ? 'selected' : ''}>${esc(exInfo(id).name)} · ${U.plural(n, 'sesiune', 'sesiuni')}</option>`;
       }).join('')}</optgroup>`;
@@ -1159,35 +1342,58 @@
   function renderDonutCard() {
     const card = $('#donut-card');
     if (!card) return;
-    const range = state.ui.donutRange === undefined ? 30 : +state.ui.donutRange;
-    const dist = St.groupDistribution(state.workouts, range, exInfo, D.GROUPS, D.GROUP_ORDER);
-    const nonZero = dist.items.filter((i) => i.sets > 0).sort((a, b) => b.sets - a.sets);
+    const range = ['last', 7, 30, 90, 0].includes(state.ui.donutRange) ? state.ui.donutRange : 30;
+    const view = state.ui.donutView === 'zones' ? 'zones' : 'groups';
+    const dist = St.groupDistribution(state.workouts, {
+      range, resolve: exInfo, groups: D.GROUPS, order: D.GROUP_ORDER,
+      zones: view === 'zones' ? D.ZONES : null, zoneOrder: view === 'zones' ? D.ZONE_ORDER : null,
+    });
+    const labelOf = (k) => (view === 'zones' ? D.ZONES[k] : D.GROUPS[k] || {}).label || k;
+    const nonZero = dist.items.filter((i) => i.sets > 0 && i.key !== '__none').sort((a, b) => b.sets - a.sets);
     const most = nonZero[0];
-    const least = dist.items.slice().sort((a, b) => a.sets - b.sets)[0];
-    const rangeTxt = range ? `Ultimele ${range} de zile (până la ${fmtDate(dist.end)})` : 'Tot istoricul';
-    let insight = 'Niciun antrenament în această perioadă — alege o perioadă mai lungă.';
-    if (most) {
-      insight = `Cel mai des ai lucrat <b>${most.label}</b> (${Math.round(most.pct * 100)}% din serii).`;
-      if (least && least.key !== most.key) insight += ` Cel mai puțin: <b>${least.label}</b> (${Math.round(least.pct * 100)}%)${least.pct < 0.1 ? ' — poate merită mai multă atenție.' : '.'}`;
+    const last = St.sortedWorkouts(state.workouts).slice(-1)[0];
+    const rangeTxt = range === 'last'
+      ? (dist.end ? 'Ultimul antrenament (' + fmtDate(dist.end) + ')' : 'Ultimul antrenament')
+      : range ? `Ultimele ${range} zile, până azi` : 'Tot istoricul';
+    let insight;
+    if (!dist.total) {
+      insight = last
+        ? `Nicio serie de lucru în această perioadă. Ultimul antrenament salvat: <b>${fmtDate(last.date)}</b>. <button type="button" class="link-btn" data-action="donut-range" data-v="0">Vezi tot istoricul</button>`
+        : 'Încă nu ai antrenamente salvate — graficul se completează după primul antrenament.';
+    } else {
+      insight = `Cel mai mult ai lucrat <b>${esc(most.label)}</b> (${Math.round(most.pct * 100)}% din seriile de lucru).`;
+      const unw = dist.unworked.filter((k) => !dist.planned.includes(k));
+      if (dist.planned.length) insight += ` <b>Planificat, dar nelucrat:</b> ${dist.planned.map((k) => esc(labelOf(k))).join(', ')}.`;
+      if (unw.length && unw.length < dist.items.length) insight += ` <b>Nelucrat în perioadă:</b> ${unw.map((k) => esc(labelOf(k))).join(', ')}.`;
     }
+    const notes = [];
+    if (state.draft && draftHasData(state.draft)) notes.push(`${icon('info', 13)} Antrenamentul în lucru (${esc(state.draft.title)}) se numără după ce îl salvezi.`);
+    if (dist.unknownSets) notes.push(`${icon('warn', 13)} ${U.plural(dist.unknownSets, 'serie', 'serii')} de la exerciții fără grupă (exercițiu șters sau încă nesincronizat).`);
+    const tag = (i) => (i.key === '__none' ? '' : dist.planned.includes(i.key) ? '<em class="lg-tag is-planned" title="Planificat în antrenament, dar fără serii de lucru">sărit</em>' : i.sets === 0 ? '<em class="lg-tag">nelucrat</em>' : '');
     card.innerHTML = `
       <div class="card-head">
         <div>
           <h2 class="card-title">${icon('pie', 18)} Grupe musculare lucrate</h2>
-          <p class="card-sub">${rangeTxt} · ${U.plural(dist.workouts || 0, 'antrenament', 'antrenamente')}</p>
+          <p class="card-sub">${rangeTxt} · ${U.plural(dist.workouts || 0, 'antrenament', 'antrenamente')} · doar seriile de lucru (fără încălzire)</p>
         </div>
-        <div class="seg" role="group" aria-label="Perioadă">
-          ${[[30, '30 zile'], [90, '90 zile'], [0, 'Tot']].map(([v, l]) => `<button type="button" class="${v === range ? 'is-on' : ''}" data-action="donut-range" data-v="${v}">${l}</button>`).join('')}
+        <div class="flex flex-wrap gap-2 justify-end">
+          <div class="seg" role="group" aria-label="Detaliu">
+            ${[['groups', 'Grupe'], ['zones', 'Zone']].map(([v, l]) => `<button type="button" class="${v === view ? 'is-on' : ''}" aria-pressed="${v === view}" data-action="donut-view" data-v="${v}">${l}</button>`).join('')}
+          </div>
+          <div class="seg" role="group" aria-label="Perioadă">
+            ${[['last', 'Ultimul'], [7, '7 z'], [30, '30 z'], [90, '90 z'], [0, 'Tot']].map(([v, l]) => `<button type="button" class="${v === range ? 'is-on' : ''}" aria-pressed="${v === range}" data-action="donut-range" data-v="${v}">${l}</button>`).join('')}
+          </div>
         </div>
       </div>
-      <div class="grid grid-cols-[140px_1fr] sm:grid-cols-[160px_1fr] gap-4 items-center">
-        <div class="chart-box h-[150px] sm:h-[160px]"><canvas id="chart-donut" role="img" aria-label="Distribuția seriilor pe grupe musculare"></canvas></div>
-        <div class="legend-list">${dist.items.map((i) => `<div class="legend-item">
-            <span class="legend-dot" style="background:${i.color}"></span><span>${i.label}</span><b class="num-font">${Math.round(i.pct * 100)}%</b>
+      <div class="donut-grid">
+        <div class="chart-box">${dist.total ? '<canvas id="chart-donut" role="img" aria-label="Distribuția seriilor de lucru pe grupe musculare"></canvas>' : '<div class="donut-empty">0<br><small>serii</small></div>'}</div>
+        <div class="legend-list ${view === 'groups' ? 'is-dense' : ''}">${dist.items.map((i) => `<div class="legend-item ${i.sets ? '' : 'is-zero'}" title="${esc(i.label)}: ${U.plural(i.sets, 'serie', 'serii')} în ${U.plural(i.sessions, 'antrenament', 'antrenamente')}">
+            <span class="legend-dot" style="background:${i.color}"></span><span class="lg-name">${esc(i.label)} ${tag(i)}</span><b class="num-font">${i.sets ? Math.round(i.pct * 100) + '%' : '0'}</b>
             <div class="legend-bar"><span style="width:${(i.pct * 100).toFixed(1)}%;background:${i.color}"></span></div>
           </div>`).join('')}</div>
       </div>
-      <div class="info-box">${insight}</div>`;
+      <div class="info-box">${insight}</div>
+      ${notes.length ? `<div class="donut-notes">${notes.map((n) => `<p>${n}</p>`).join('')}</div>` : ''}`;
     if (dist.total) C.renderDonut($('#chart-donut'), dist);
   }
 
@@ -1524,6 +1730,8 @@
           <button type="button" class="btn btn-sm btn-ghost mt-3" data-action="tpl-restore">${icon('reset', 14)} Restaurează șabloanele implicite</button>
         </div>
 
+        ${myExercisesCardHTML()}
+
         <div class="card">
           <div class="card-head"><div><h2 class="card-title">${icon('gym', 18)} Săli / aparate</h2><p class="card-sub">Tag-uri pentru aparatele unde greutățile diferă</p></div></div>
           <div class="chip-row mb-3">${state.gyms.map((g) => `<span class="chip">${esc(g)}${g !== 'General' ? `<button type="button" class="icon-btn xs" data-action="gym-remove" data-gym="${esc(g)}" aria-label="Elimină ${esc(g)}">${icon('x', 11)}</button>` : ''}</span>`).join('')}</div>
@@ -1531,7 +1739,46 @@
           <div class="info-box">Recordurile și comparațiile se fac <b>doar între sesiuni din aceeași sală</b>: 50 kg la scripetele din „Salsa” nu e același lucru cu 50 kg la „Columbia”.</div>
         </div>
       </div>
-      <p class="text-center text-xs muted mt-8">GymLog Pro · HTML5 + Tailwind CSS + Chart.js + Vanilla JavaScript · Proiect TPI — „Claude AI and web development”</p>`;
+      <p class="text-center text-xs muted mt-8">GymLog Pro v${APP_VERSION} · HTML5 + Tailwind CSS + Chart.js + Vanilla JavaScript · Proiect TPI — „Claude AI and web development”</p>`;
+  }
+
+  /* ---------- Exercițiile create de utilizator ---------- */
+  function exerciseUsage(id) {
+    const inW = state.workouts.filter((w) => w.exercises.some((e) => e.exId === id) || (w.skipped || []).includes(id)).length;
+    const inT = state.templates.filter((t) => t.items.some((it) => it.exId === id)).length;
+    const inD = state.draft && state.draft.exercises.some((e) => e.exId === id) ? 1 : 0;
+    return { inW, inT, inD, used: inW + inT + inD > 0 };
+  }
+  function myExercisesCardHTML() {
+    const list = state.customExercises.slice().sort((a, b) => a.name.localeCompare(b.name, 'ro'));
+    return `<div class="card" id="myex-card">
+      <div class="card-head"><div><h2 class="card-title">${icon('list', 18)} Exercițiile mele</h2><p class="card-sub">Create de tine · catalogul are ${D.EXERCISES.length} exerciții în ${D.GROUP_ORDER.length} grupe</p></div></div>
+      <div class="flex flex-col gap-2">${list.map((e) => {
+        const u = exerciseUsage(e.id);
+        const g = D.GROUPS[e.group] || NO_GROUP;
+        return `<div class="tpl-row">
+          <span class="dot" style="background:${g.color}"></span>
+          <div class="min-w-0 flex-1"><div class="font-semibold text-sm truncate">${esc(e.name)}</div>
+            <div class="text-xs muted">${esc(g.label)}${e.bodyweight ? ' · corp' : ''} · ${u.inW ? U.plural(u.inW, 'antrenament', 'antrenamente') : 'nefolosit încă'}${u.inT ? ' · în ' + U.plural(u.inT, 'șablon', 'șabloane') : ''}</div></div>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="cx-edit" data-id="${esc(e.id)}">${icon('edit', 14)}<span class="hidden sm:inline">Editează</span></button>
+          <button type="button" class="icon-btn danger" data-action="cx-delete" data-id="${esc(e.id)}" ${u.used ? 'disabled title="Folosit în istoric / șabloane — nu se poate șterge (istoricul rămâne intact)"' : 'title="Șterge exercițiul"'} aria-label="Șterge exercițiul">${icon('trash', 15)}</button>
+        </div>`;
+      }).join('') || '<p class="muted text-sm">Nu ai creat exerciții. Le poți adăuga din tabelul de antrenament → „Adaugă exercițiu”.</p>'}</div>
+      ${list.length ? '<div class="info-box">Grupa unui exercițiu decide unde se numără seriile în graficul „Grupe musculare”. Dacă o schimbi, se recalculează și istoricul.</div>' : ''}
+    </div>`;
+  }
+  function openCustomExerciseEditor(id) {
+    const e = state.customExercises.find((x) => x.id === id);
+    if (!e) return;
+    openModal({
+      title: 'Editează exercițiul',
+      size: 'sm',
+      body: `<label class="field"><span class="field-label">Nume</span><input class="input" id="cx-name" maxlength="60" value="${esc(e.name)}" autocomplete="off"></label>
+        <label class="field mt-3"><span class="field-label">Grupa musculară</span><select class="select" id="cx-group">${groupOptionsHTML(D.GROUPS[e.group] ? e.group : '')}</select></label>
+        <label class="bw-toggle mt-3"><input type="checkbox" id="cx-bw" ${e.bodyweight ? 'checked' : ''}> Cu greutatea corpului</label>
+        <p class="field-hint mt-3">Istoricul rămâne legat de acest exercițiu și după redenumire.</p>`,
+      footer: `<button type="button" class="btn btn-ghost" data-action="modal-close">Anulează</button><button type="button" class="btn btn-primary" data-action="cx-save" data-id="${esc(e.id)}">Salvează</button>`,
+    });
   }
 
   /* =====================================================================
@@ -1547,6 +1794,13 @@
     init() {
       if (this.fromFile || !('serviceWorker' in navigator) || !window.isSecureContext) return;
       navigator.serviceWorker.register('sw.js').catch((e) => console.warn('[GymLog] Service worker neînregistrat:', e));
+      // Versiune nouă a aplicației preluată de service worker → propunem reîncărcarea.
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || this.updateShown) return;
+        this.updateShown = true;
+        toast('Există o versiune nouă a aplicației. <button type="button" class="link-btn" data-action="reload-app">Reîncarcă</button>', 'info', 12000);
+      });
       navigator.serviceWorker.ready.then(() => { this.offlineReady = true; this.refresh(); });
       // Chrome / Edge: păstrăm evenimentul ca să afișăm butonul "Instalează aplicația".
       window.addEventListener('beforeinstallprompt', (e) => { this.prompt = e; this.refresh(); });
@@ -1605,7 +1859,7 @@
   /* ---------- Editor de șabloane ---------- */
   let tplDraft = null;
   function exerciseOptionsHTML() {
-    return D.GROUP_ORDER.map((g) => `<optgroup label="${D.GROUPS[g].label}">${allExercises().filter((e) => e.group === g).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</optgroup>`).join('');
+    return D.GROUP_ORDER.map((g) => `<optgroup label="${D.GROUPS[g].label}">${allExercises().filter((e) => e.group === g).sort((a, b) => a.name.localeCompare(b.name, 'ro')).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}${e.custom ? ' ★' : ''}</option>`).join('')}</optgroup>`).join('');
   }
   function openTemplateEditor(id) {
     const t = id ? tplById(id) : null;
@@ -1669,6 +1923,89 @@
   }
 
   /* =====================================================================
+   * BUTONUL PLUTITOR „la seria curentă”
+   * ---------------------------------------------------------------------
+   * Te duce la următoarea serie nebifată (după ultima bifată), la nevoie la
+   * finalul antrenamentului. Se poate minimiza într-o etichetă mică pe margine.
+   * Apare doar cât ai un antrenament în lucru pe ecran; dispare când scrii
+   * (tastatura deschisă) sau când e deschisă o fereastră.
+   * ===================================================================== */
+  const Fab = {
+    el: null,
+    mount() {
+      const el = document.createElement('div');
+      el.id = 'fab-root';
+      el.className = 'fab-root';
+      el.hidden = true;
+      document.body.appendChild(el);
+      this.el = el;
+      document.addEventListener('focusin', () => this.update());
+      let raf = 0;
+      window.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; this.update(); }); }, { passive: true });
+      document.addEventListener('focusout', () => setTimeout(() => this.update(), 0));
+    },
+    /* Ținta: { kind: 'set', exIdx, key, label } sau { kind: 'finish' } */
+    target() {
+      const d = state && state.draft;
+      if (!d) return null;
+      const flat = [];
+      d.exercises.forEach((wex, i) => wex.sets.forEach((st, j) => flat.push({ i, j, st, wex })));
+      let lastDone = -1;
+      flat.forEach((f, k) => { if (f.st.done) lastDone = k; });
+      let t = flat.slice(lastDone + 1).find((f) => !f.st.done) || flat.find((f) => !f.st.done);
+      if (!t) return { kind: 'finish', label: 'Gata — salvează antrenamentul' };
+      return { kind: 'set', exIdx: t.i, key: t.j, label: 'Seria ' + (t.j + 1) + ' · ' + shortName(exInfo(t.wex.exId).name) };
+    },
+    visible() {
+      if (!this.el || !unlocked || currentTab !== 'log' || !state || !state.draft) return false;
+      if (isMobile() && logRoute !== 'session') return false;
+      if (document.body.classList.contains('auth-open') || $('#modal-backdrop')) return false;
+      const a = document.activeElement;
+      if (isMobile() && a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT')) return false;
+      // la finalul paginii (cardul de salvare e pe ecran) butonul nu mai e necesar
+      const fc = $('#finish-card');
+      if (fc) { const r = fc.getBoundingClientRect(); if (r.top < window.innerHeight - 40 && r.bottom > 0) return false; }
+      return !!$('#ex-list');
+    },
+    update() {
+      if (!this.el) return;
+      const show = this.visible();
+      if (this.el.hidden !== !show) this.el.hidden = !show;
+      document.body.classList.toggle('rt-open', !!(Timer.el && Timer.isOpen()));
+      if (Timer.el && Timer.isOpen()) document.body.style.setProperty('--rt-h', Timer.el.offsetHeight + 'px');
+      if (!show) return;
+      const t = this.target();
+      const min = !!state.settings.fabMin;
+      this.el.classList.toggle('is-min', min);
+      // redesenez doar dacă s-a schimbat ceva (altfel butonul apăsat ar dispărea între mousedown și click)
+      const html = min
+        ? `<button type="button" class="fab-tab" data-action="fab-max" aria-label="Arată butonul către seria curentă" title="Arată butonul către seria curentă">${icon(t.kind === 'finish' ? 'flag' : 'down', 16)}</button>`
+        : `<div class="fab">
+            <button type="button" class="fab-main" data-action="fab-go" aria-label="Mergi la ${esc(t.label)}">
+              <span class="fab-ico">${icon(t.kind === 'finish' ? 'flag' : 'down', 17)}</span>
+              <span class="fab-txt"><small>${t.kind === 'finish' ? 'Toate seriile sunt bifate' : 'Seria curentă'}</small><b>${esc(t.kind === 'finish' ? 'Salvează antrenamentul' : t.label)}</b></span>
+            </button>
+            <button type="button" class="fab-min" data-action="fab-min" aria-label="Minimizează" title="Minimizează">${icon('x', 13)}</button>
+          </div>`;
+      if (html !== this.html) { this.html = html; this.el.innerHTML = html; }
+    },
+    go() {
+      const t = this.target();
+      if (!t) return;
+      let el;
+      if (t.kind === 'finish') el = $('#finish-card');
+      else el = $(`#ex-list [data-ex="${t.exIdx}"] [data-set="${t.key}"]`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.remove('is-target');
+      void el.offsetWidth;
+      el.classList.add('is-target');
+      setTimeout(() => el.classList.remove('is-target'), 1600);
+    },
+    setMin(v) { state.settings.fabMin = v; commit(); this.update(); },
+  };
+
+  /* =====================================================================
    * MODAL & TOAST
    * ===================================================================== */
   let modalResolve = null;
@@ -1685,7 +2022,21 @@
   function closeModal(result) {
     $('#modal-root').innerHTML = '';
     document.body.style.overflow = '';
-    if (modalResolve) { const r = modalResolve; modalResolve = null; r(!!result); }
+    if (modalResolve) { const r = modalResolve; modalResolve = null; r(typeof result === 'string' ? result : !!result); }
+    Fab.update();
+  }
+  /* Fereastră cu mai multe variante; întoarce valoarea aleasă sau false (Anulează). */
+  function choiceModal({ title, message, options }) {
+    return new Promise((resolve) => {
+      openModal({
+        title, size: 'sm',
+        body: `<p class="leading-relaxed" style="color:var(--text-2)">${message}</p>
+          <div class="choice-list">${options.map((o) => `<button type="button" class="btn ${o.primary ? 'btn-primary' : ''} w-full justify-center" data-action="modal-choice" data-value="${esc(o.value)}">${esc(o.text)}</button>`).join('')}</div>`,
+        footer: '<button type="button" class="btn btn-ghost" data-action="modal-close">Anulează</button>',
+      });
+      modalResolve = resolve;
+      setTimeout(() => { const b = $('[data-action="modal-choice"]'); if (b) b.focus(); }, 20);
+    });
   }
   function confirmModal({ title, message, confirmText = 'Confirmă', danger = false }) {
     return new Promise((resolve) => {
@@ -1787,11 +2138,39 @@
     'add-exercise': () => openExercisePicker(),
     'pick-exercise': (el) => addExerciseToDraft(el.dataset.id),
     'create-exercise': () => {
-      const name = ($('#new-ex-name').value || '').trim();
-      if (!name) { toast('Scrie numele exercițiului.', 'warn'); $('#new-ex-name').focus(); return; }
-      const ex = { id: 'c-' + U.uid(), name, muscle: '', group: $('#new-ex-group').value, bodyweight: false, custom: true };
+      const name = ($('#new-ex-name').value || '').trim().replace(/\s+/g, ' ');
+      const group = $('#new-ex-group').value;
+      const problem = exerciseProblem(name, group);
+      if (problem) { toast(esc(problem), 'warn'); (D.GROUPS[group] || !name ? $('#new-ex-name') : $('#new-ex-group')).focus(); return; }
+      const ex = { id: 'c-' + U.uid(), name, muscle: '', group, bodyweight: !!($('#new-ex-bw') && $('#new-ex-bw').checked), custom: true };
       state.customExercises.push(ex);
       addExerciseToDraft(ex.id);
+    },
+    'cx-edit': (el) => openCustomExerciseEditor(el.dataset.id),
+    'cx-save': (el) => {
+      const e = state.customExercises.find((x) => x.id === el.dataset.id);
+      if (!e) return;
+      const name = ($('#cx-name').value || '').trim().replace(/\s+/g, ' ');
+      const group = $('#cx-group').value;
+      const problem = exerciseProblem(name, group, e.id);
+      if (problem) { toast(esc(problem), 'warn'); return; }
+      const regroup = e.group !== group;
+      e.name = name; e.group = group; e.bodyweight = $('#cx-bw').checked;
+      clearCaches();
+      commit();
+      closeModal();
+      render();
+      toast(regroup ? 'Exercițiul a fost actualizat — progresul pe grupe s-a recalculat.' : 'Exercițiul a fost actualizat.', 'success');
+    },
+    'cx-delete': async (el) => {
+      const e = state.customExercises.find((x) => x.id === el.dataset.id);
+      if (!e) return;
+      if (exerciseUsage(e.id).used) { toast('Exercițiul e folosit în istoric sau în șabloane, așa că nu îl șterg.', 'warn'); return; }
+      const ok = await confirmModal({ title: 'Ștergi exercițiul?', message: `„${esc(e.name)}” nu apare în niciun antrenament sau șablon.`, confirmText: 'Șterge', danger: true });
+      if (!ok) return;
+      state.customExercises = state.customExercises.filter((x) => x.id !== e.id);
+      commit();
+      render();
     },
     'save-workout': () => saveWorkout(),
     'discard': () => discardDraft(),
@@ -1829,7 +2208,8 @@
     /* --- progres --- */
     'progress-range': (el) => { progressRange = el.dataset.v === 'all' ? 'all' : +el.dataset.v; renderProgressChartCard(); },
     'progress-gym': (el) => { state.ui.progressGym = el.dataset.v; commit(); renderProgressChartCard(); },
-    'donut-range': (el) => { state.ui.donutRange = +el.dataset.v; commit(); renderDonutCard(); },
+    'donut-range': (el) => { state.ui.donutRange = el.dataset.v === 'last' ? 'last' : +el.dataset.v; commit(); renderDonutCard(); },
+    'donut-view': (el) => { state.ui.donutView = el.dataset.v === 'zones' ? 'zones' : 'groups'; commit(); renderDonutCard(); },
 
     /* --- corp --- */
     'profile-set': (el) => {
@@ -1945,6 +2325,7 @@
       state.settings.sound = prev;
     },
     'pwa-install': () => PWA.install(),
+    'reload-app': () => { S.flush(); location.reload(); },
 
     /* --- conturi --- */
     'auth-open': () => openWelcome({ closable: true }),
@@ -1952,9 +2333,25 @@
     'auth-view': (el) => {
       const e = $('#auth-email');
       if (e) authEmail = e.value.trim();
+      const u = $('#auth-username');
+      if (u) authUser = u.value.trim();
+      if (authView === el.dataset.v) return;
       authView = el.dataset.v;
       renderWelcome();
     },
+    'auth-retry': () => { const saved = S.getSession(); if (saved && saved.mode === 'account') resumeAccount(saved); else openWelcome({ closable: false }); },
+    'auth-switch': () => { S.setSession(null); session = null; openWelcome({ closable: false }); },
+    'auth-logout-now': async () => {
+      const uid = session && session.uid;
+      try { await Sync.signOut(); } catch (e) { console.warn(e); }
+      S.setSession(null);
+      session = null;
+      if (uid) try { localStorage.removeItem('gymlog-pro/greeted/' + uid); } catch (e) { /* */ }
+      openWelcome({ closable: false });
+    },
+    'username-change': () => { authUser = ''; openWelcome({ closable: true, view: 'username' }); authData = { mandatory: false }; renderWelcome(); },
+    'username-save': () => saveUsername(),
+    'username-skip': () => { authUser = ''; enterApp(true); },
     'auth-submit': () => authSubmit(),
     'auth-google': () => authGoogle(),
     'auth-guest': () => enterGuest(),
@@ -2005,6 +2402,12 @@
     /* --- modal --- */
     'modal-close': () => closeModal(false),
     'modal-confirm': () => closeModal(true),
+    'modal-choice': (el) => closeModal(el.dataset.value),
+    'open-session': () => openSession(),
+    'session-back': () => closeSession(),
+    'fab-go': () => Fab.go(),
+    'fab-min': () => Fab.setMin(true),
+    'fab-max': () => Fab.setMin(false),
   };
 
   function moveExercise(i, dir) {
@@ -2028,8 +2431,12 @@
 
   /* =====================================================================
    * 8. CONTURI ȘI INVITAT
+   * ---------------------------------------------------------------------
+   * Regula de bază: nimic din datele unui cont nu se afișează înainte ca
+   * Firebase să confirme că sesiunea e validă pentru exact acel cont.
+   * Cât timp ecranul de logare e deschis, aplicația din spate e goală și
+   * „inertă” (nu primește click / focus / Tab).
    * ===================================================================== */
-  /* Legătura dintre sincronizare și aplicație. */
   const syncHooks = {
     getState: () => state,
     onRemoteChange: () => {
@@ -2038,70 +2445,164 @@
       // Nu redesenăm tabelul cât timp completezi un antrenament (ți-ar fura cursorul).
       if (!(currentTab === 'log' && state.draft)) render();
     },
+    onProfile: (p) => {
+      if (!isAccount()) return;
+      const u = p && p.username;
+      if (u && u !== session.username) { session.username = u; S.setSession(session); renderAcctChip(); refreshAccountCard(); }
+    },
   };
+  let authUnwatch = null;
 
-  function startAccountSync() {
-    if (!isAccount()) return;
-    const uid = session.uid;
-    Sync.currentUser()
-      .then((u) => {
-        if (!isAccount() || session.uid !== uid) return;
-        if (!u || u.uid !== uid) {
-          // Sesiunea Firebase a expirat (sau s-a ieșit din cont în altă parte).
-          toast('Sesiunea contului a expirat — intră din nou în cont.', 'warn', 5000);
-          openWelcome({ closable: false });
-          return;
-        }
-        return Sync.start(uid, syncHooks);
-      })
-      .catch((e) => {
-        console.warn('[GymLog] Conectarea la cont a eșuat:', e);
-        setSaveStatus('saved');
-        // Offline la pornire: lucrăm pe copia locală și reîncercăm când revine internetul.
-        window.addEventListener('online', function retry() { window.removeEventListener('online', retry); startAccountSync(); });
-      });
+  /* Blochează aplicația: golește ecranele (datele nu rămân în pagină) și o face inertă. */
+  function lockApp() {
+    unlocked = false;
+    Sync.stop();
+    Timer.close();
+    if (modalResolve || $('#modal-backdrop')) closeModal(false);
+    $$('.view').forEach((v) => { v.innerHTML = ''; v.classList.remove('is-active'); });
+    currentTab = null;
+    lastSaved = null;
+    Fab.update();
+  }
+  function unlockApp() {
+    unlocked = true;
+    document.body.classList.remove('booting');
+    renderAcctChip();
+    setSaveStatus(S.isAvailable() ? 'saved' : 'off');
+    onRoute();
+  }
+  function setInert(on) {
+    ['.topbar', '#main', '#rest-timer', '#fab-root'].forEach((sel) => { const el = $(sel); if (el) el.inert = on; });
   }
 
-  /* Schimbă spațiul de date (invitat ↔ cont) și redesenează aplicația. */
-  function switchTo(newSession, { persist = true } = {}) {
-    Sync.stop();
+  /* Încarcă datele spațiului (invitat / cont) și deschide aplicația. */
+  function openSpace(newSession) {
     session = newSession;
-    if (persist) S.setSession(session);
     state = S.load(isAccount() ? session.uid : 'guest').state;
     lastSaved = null;
     calMonth = null;
     measureSel = null;
     clearCaches();
-    Timer.close();
     closeWelcome();
-    renderAcctChip();
-    setSaveStatus('saved');
-    setTab(currentTab || state.ui.tab || 'log');
-    if (isAccount()) startAccountSync();
+    unlockApp();
+    if (isAccount()) {
+      Sync.start(session.uid, syncHooks).catch((e) => console.warn('[GymLog] Sincronizarea nu a pornit:', e));
+      watchSession(session.uid);
+    }
+  }
+
+  /* Dacă sesiunea Firebase dispare (ieșire în alt tab, cont dezactivat, token revocat) → blocăm. */
+  function watchSession(uid) {
+    if (authUnwatch) { authUnwatch(); authUnwatch = null; }
+    Sync.watchAuth((u) => {
+      if (!isAccount() || session.uid !== uid) return;
+      if (!u || u.uid !== uid) {
+        lockApp();
+        S.setSession(null);
+        session = null;
+        openWelcome({ closable: false, notice: 'Sesiunea contului s-a încheiat — intră din nou în cont.' });
+      }
+    }).then((off) => { authUnwatch = off; }).catch(() => {});
+  }
+
+  /* Pornire cu o sesiune de cont salvată: verificăm întâi cu Firebase (merge și offline). */
+  async function resumeAccount(saved) {
+    showAuthState('checking');
+    let u;
+    try {
+      u = await withTimeout(Sync.currentUser(), 12000);
+    } catch (e) {
+      console.warn('[GymLog] Verificarea sesiunii a eșuat:', e);
+      showAuthState('verify-failed', { saved });
+      return;
+    }
+    if (!u || u.uid !== saved.uid) {
+      // Sesiune locală fără sesiune Firebase validă: datele contului NU se afișează.
+      S.setSession(null);
+      session = null;
+      openWelcome({ closable: false, notice: u ? '' : 'Sesiunea a expirat — intră din nou în cont.' });
+      return;
+    }
+    const sess = { mode: 'account', uid: u.uid, email: u.email, name: u.name, username: saved.username || null };
+    S.setSession(sess);
+    await afterAccountVerified(sess, { fresh: false });
+  }
+
+  /* După logare / verificare: username (obligatoriu) → salut → antrenament. */
+  async function afterAccountVerified(sess, { fresh }) {
+    let profile;
+    try { profile = await withTimeout(Sync.getAccountProfile(sess.uid), fresh ? 6000 : 3500); } catch (e) { profile = undefined; }
+    if (profile && profile.username) sess.username = profile.username;
+    S.setSession(sess);
+    session = sess;
+    if (profile !== undefined && !sess.username) {
+      // Cont fără username (cont vechi sau logare cu Google) → îl alege acum.
+      showAuthState('username', { mandatory: true });
+      return;
+    }
+    enterApp(fresh);
+  }
+
+  /* Intră în aplicație; salutul apare la logare și o dată pe zi la deschidere. */
+  function enterApp(fresh) {
+    const key = 'gymlog-pro/greeted/' + session.uid;
+    let last = null;
+    try { last = localStorage.getItem(key); } catch (e) { /* */ }
+    const greet = !!session.username && (fresh || last !== U.today());
+    if (!greet) { openSpace(session); return; }
+    try { localStorage.setItem(key, U.today()); } catch (e) { /* */ }
+    showGreeting(session.username, () => {
+      if (location.hash.split('/')[0] !== '#antrenament') history.replaceState(null, '', '#antrenament');
+      openSpace(session);
+    });
+  }
+
+  function withTimeout(p, ms) {
+    return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
   }
 
   function enterGuest() {
-    switchTo({ mode: 'guest' });
+    lockApp();
+    S.setSession({ mode: 'guest' });
+    if (location.hash.split('/')[0] === '') history.replaceState(null, '', '#antrenament');
+    openSpace({ mode: 'guest' });
     toast('Folosești aplicația ca invitat — datele rămân doar pe acest dispozitiv.', 'info', 4200);
   }
 
-  function enterAccount(user) {
-    switchTo({ mode: 'account', uid: user.uid, email: user.email, name: user.name });
-    toast('Bun venit' + (user.name ? ', ' + esc(user.name.split(' ')[0]) : '') + '! Datele tale se sincronizează pe toate dispozitivele.', 'success', 4200);
+  /* Logare reușită (email / Google / cont nou). */
+  async function enterAccount(user, { username } = {}) {
+    lockApp();
+    const sess = { mode: 'account', uid: user.uid, email: user.email, name: user.name, username: username || null };
+    S.setSession(sess);
+    session = sess;
+    if (username) { enterApp(true); return; }
+    showAuthState('checking', { text: 'Se încarcă profilul…' });
+    await afterAccountVerified(sess, { fresh: true });
   }
 
   async function logout() {
+    const pending = Sync.status === 'offline' || Sync.status === 'error' || Sync.status === 'syncing';
+    const warnDraft = draftHasData(state.draft)
+      ? '<br><br><b style="color:var(--same)">Ai un antrenament început și nesalvat</b> — el există doar pe acest dispozitiv și se pierde la ieșire. Salvează-l întâi.' : '';
+    const warnSync = pending ? '<br><br><b style="color:var(--same)">Unele modificări nu au ajuns încă în cloud</b> (fără internet). Dacă ieși acum, se pierd.' : '';
     const ok = await confirmModal({
       title: 'Ieși din cont?',
-      message: `Datele contului <b>${esc(session.email)}</b> rămân în cloud; le regăsești când intri din nou. De pe acest dispozitiv se șterge doar copia locală.`,
-      confirmText: 'Ieși din cont',
+      message: `Datele contului <b>${esc(session.username ? '@' + session.username : session.email)}</b> rămân în cloud; le regăsești când intri din nou. De pe acest dispozitiv se șterge copia locală.${warnDraft}${warnSync}`,
+      confirmText: warnDraft || warnSync ? 'Ies oricum' : 'Ieși din cont', danger: !!(warnDraft || warnSync),
     });
     if (!ok) return;
     const uid = session.uid;
+    S.flush();
+    if (authUnwatch) { authUnwatch(); authUnwatch = null; }
+    lockApp();
     try { await Sync.signOut(); } catch (e) { console.warn(e); }
     Sync.forgetLocal(uid);
+    try {
+      // și copiile de siguranță făcute la migrare + marcajul salutului: nimic din cont nu rămâne pe dispozitiv
+      Object.keys(localStorage).filter((k) => k.startsWith('gymlog-pro/backup/' + uid + '/') || k === 'gymlog-pro/greeted/' + uid).forEach((k) => localStorage.removeItem(k));
+    } catch (e) { /* */ }
     S.setSession(null);
-    switchTo({ mode: 'guest' }, { persist: false });
+    session = null;
     openWelcome({ closable: false });
   }
 
@@ -2110,13 +2611,19 @@
     const el = $('#acct-chip');
     if (!el) return;
     if (isAccount()) {
-      const who = session.email || session.name || 'Cont';
-      el.innerHTML = `<span class="acct-avatar">${esc(who.charAt(0).toUpperCase())}</span><span class="acct-name">${esc(who)}</span>`;
-      el.title = 'Conectat ca ' + who + ' — deschide setările contului';
-    } else {
+      const who = session.username ? '@' + session.username : (session.email || session.name || 'Cont');
+      el.innerHTML = `<span class="acct-avatar">${esc((session.username || who).replace('@', '').charAt(0).toUpperCase())}</span><span class="acct-name">${esc(who)}</span>`;
+      el.title = 'Conectat ca ' + who + (session.email && session.username ? ' (' + session.email + ')' : '') + ' — deschide setările contului';
+    } else if (session) {
       el.innerHTML = `${icon('user', 15)}<span class="acct-name">Invitat</span>`;
       el.title = 'Folosești aplicația ca invitat — intră în cont din Setări';
+    } else {
+      el.innerHTML = '';
     }
+  }
+  function refreshAccountCard() {
+    const card = $('#account-card');
+    if (card && currentTab === 'settings') card.outerHTML = accountCardHTML();
   }
 
   /* ---------- Cardul "Cont" din Setări ---------- */
@@ -2140,81 +2647,174 @@
       off: `${icon('cloud', 15)} Se conectează…`,
     }[st] || '';
     return `<div class="card" id="account-card">
-      <div class="card-head"><div><h2 class="card-title">${icon('user', 18)} Cont</h2><p class="card-sub">Conectat ca <b>${esc(session.email || session.name)}</b></p></div></div>
+      <div class="card-head"><div><h2 class="card-title">${icon('user', 18)} Cont</h2>
+        <p class="card-sub">${session.username ? `<b>@${esc(session.username)}</b> · ` : ''}${esc(session.email || session.name || '')}</p></div></div>
       <div class="flex items-center gap-2 text-sm" id="sync-line">${stTxt}</div>
       <p class="field-hint mt-2">Datele se salvează întâi pe dispozitiv, apoi în cont. Pe orice telefon sau laptop pe care intri în cont vezi aceleași antrenamente.</p>
       <div class="flex flex-wrap gap-2 mt-3">
         <button type="button" class="btn btn-sm" data-action="sync-now">${icon('reset', 14)} Sincronizează acum</button>
+        <button type="button" class="btn btn-sm" data-action="username-change">${icon('edit', 14)} ${session.username ? 'Schimbă username-ul' : 'Alege un username'}</button>
         <button type="button" class="btn btn-sm btn-ghost" data-action="auth-logout">${icon('logout', 14)} Ieși din cont</button>
       </div>
     </div>`;
   }
 
-  /* ---------- Ecranul de bun venit / logare ---------- */
-  let authView = 'login';          // login | signup | reset
+  /* ---------- Ecranul de logare ----------
+   * Ecranul (fundal opac) se creează O SINGURĂ DATĂ; la trecerea Intră în cont ↔ Cont nou
+   * se schimbă doar conținutul cardului — fără animații refăcute, fără să se vadă ce e în spate. */
+  let authView = 'login';          // login | signup | reset | checking | verify-failed | username | greeting
   let authOpts = { closable: false };
   let authEmail = '';
+  let authUser = '';
+  let authData = {};
 
   function openWelcome(opts = {}) {
-    authOpts = Object.assign({ closable: false }, opts);
-    authView = 'login';
+    authOpts = Object.assign({ closable: false, notice: '' }, opts);
+    if (!authOpts.closable) lockApp();
+    authView = authOpts.view || 'login';
+    authData = {};
     renderWelcome();
   }
-  function closeWelcome() { const r = $('#auth-root'); if (r) r.innerHTML = ''; document.body.classList.remove('auth-open'); }
+  function showAuthState(view, data = {}) {
+    authView = view;
+    authData = data;
+    if (view === 'username' && data.closable) authOpts = { closable: true, notice: '' };
+    else if (view !== 'username') authOpts = Object.assign({}, authOpts, { closable: false });
+    renderWelcome();
+  }
+  function closeWelcome() {
+    const r = $('#auth-root');
+    if (r) r.innerHTML = '';
+    document.body.classList.remove('auth-open');
+    setInert(false);
+  }
 
-  function renderWelcome() {
-    const root = $('#auth-root');
-    if (!root) return;
+  const GOOGLE_SVG = '<svg class="ico" width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.6 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3 0 5.8 1.1 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3 0 5.8 1.1 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+
+  function authCardHTML() {
     const can = Sync.available();
+    const v = authView;
+    const brand = `<div class="auth-brand"><span class="brand-mark">${icon('dumbbell', 22)}</span><span class="brand-name">GymLog <b>Pro</b></span></div>`;
+    const close = authOpts.closable ? `<button type="button" class="icon-btn auth-close" data-action="auth-close" aria-label="Închide">${icon('x', 18)}</button>` : '';
+    const notice = authOpts.notice ? `<div class="info-box mt-0 mb-3">${icon('info', 15)} ${esc(authOpts.notice)}</div>` : '';
+
+    if (v === 'checking') {
+      return `${brand}<div class="auth-wait" role="status"><span class="spinner" aria-hidden="true"></span><p>${esc(authData.text || 'Se verifică sesiunea…')}</p></div>`;
+    }
+    if (v === 'verify-failed') {
+      return `${brand}<h1 class="auth-title" id="auth-title">Nu pot verifica sesiunea</h1>
+        <p class="auth-lead">Nu am reușit să încarc modulul de conturi (probabil nu ai internet). Datele contului se afișează doar după verificare.</p>
+        <button type="button" class="btn btn-primary btn-lg w-full" data-action="auth-retry">${icon('reset', 17)} Încearcă din nou</button>
+        <button type="button" class="btn w-full mt-2" data-action="auth-switch">${icon('login', 16)} Intră cu alt cont / ca invitat</button>`;
+    }
+    if (v === 'greeting') {
+      return `<div class="greet" role="status" aria-live="polite">
+        <span class="greet-mark">${icon('dumbbell', 30)}</span>
+        <h1 class="greet-title" id="auth-title">Salut, ${esc(authData.name)}!</h1>
+        <p class="greet-sub">Gata pentru antrenamentul de azi?</p>
+        <span class="greet-skip">Atinge ca să continui</span>
+      </div>`;
+    }
+    if (v === 'username') {
+      const st = authData.status || '';
+      return `${close}${brand}<h1 class="auth-title" id="auth-title">${authData.mandatory ? 'Alege-ți username-ul' : 'Schimbă username-ul'}</h1>
+        <p class="auth-lead">${authData.mandatory ? 'Contul tău nu are încă un username. ' : ''}E unic, apare în aplicație și îl poți schimba oricând din Setări.</p>
+        <div class="auth-form">
+          <label class="field"><span class="field-label">Username</span>
+            <span class="input-prefix"><span>@</span><input class="input" id="auth-username" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(authUser || session && session.username || '')}" placeholder="ex: andrei.fit"></span>
+            <span class="field-hint" id="auth-user-hint" data-st="${esc(st)}">3–20 caractere: litere mici, cifre, „.” și „_”; începe cu o literă.</span></label>
+          <div class="auth-error" id="auth-error" role="alert"></div>
+          <button type="button" class="btn btn-primary btn-lg w-full" data-action="username-save">${icon('check', 17)} Salvează username-ul</button>
+          ${authData.allowSkip ? '<button type="button" class="btn w-full" data-action="username-skip">Continuă fără username deocamdată</button>' : ''}
+          ${authData.mandatory ? `<button type="button" class="auth-link" data-action="auth-logout-now">${icon('logout', 14)} Ieși din cont</button>` : ''}
+        </div>`;
+    }
+
     const titles = { login: 'Bine ai venit!', signup: 'Creează un cont', reset: 'Resetează parola' };
     const leads = {
       login: 'Intră în cont ca să ai antrenamentele pe toate dispozitivele — sau continuă ca invitat.',
       signup: 'Contul pornește gol, doar cu cele 4 tipuri de antrenament. Datele se sincronizează pe telefon și laptop.',
       reset: 'Îți trimitem pe email un link cu care îți alegi o parolă nouă.',
     };
-    const google = '<svg class="ico" width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.6 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3 0 5.8 1.1 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3 0 5.8 1.1 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
-
     let form = '';
     if (!can) {
       form = `<div class="info-box mt-0">${esc(Sync.unavailableReason())}</div>`;
-    } else if (authView === 'reset') {
-      form = `<label class="field"><span class="field-label">Email</span><input class="input" type="email" id="auth-email" autocomplete="email" value="${esc(authEmail)}" placeholder="nume@exemplu.ro"></label>
+    } else if (v === 'reset') {
+      form = `<label class="field"><span class="field-label">Email</span><input class="input" type="email" id="auth-email" autocomplete="email" maxlength="254" value="${esc(authEmail)}" placeholder="nume@exemplu.ro"></label>
         <div class="auth-error" id="auth-error" role="alert"></div>
         <button type="button" class="btn btn-primary btn-lg w-full" data-action="auth-submit">${icon('mail', 17)} Trimite emailul de resetare</button>
         <button type="button" class="auth-link" data-action="auth-view" data-v="login">${icon('left', 14)} Înapoi la logare</button>`;
     } else {
-      const signup = authView === 'signup';
+      const signup = v === 'signup';
       form = `<div class="seg full" role="tablist">
-          <button type="button" role="tab" class="${!signup ? 'is-on' : ''}" data-action="auth-view" data-v="login">Intră în cont</button>
-          <button type="button" role="tab" class="${signup ? 'is-on' : ''}" data-action="auth-view" data-v="signup">Cont nou</button>
+          <button type="button" role="tab" aria-selected="${!signup}" class="${!signup ? 'is-on' : ''}" data-action="auth-view" data-v="login">Intră în cont</button>
+          <button type="button" role="tab" aria-selected="${signup}" class="${signup ? 'is-on' : ''}" data-action="auth-view" data-v="signup">Cont nou</button>
         </div>
-        <label class="field"><span class="field-label">Email</span><input class="input" type="email" id="auth-email" autocomplete="email" value="${esc(authEmail)}" placeholder="nume@exemplu.ro"></label>
-        <label class="field"><span class="field-label">Parolă</span><input class="input" type="password" id="auth-pass" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? 'minim 6 caractere' : ''}"></label>
-        ${signup ? '<label class="field"><span class="field-label">Repetă parola</span><input class="input" type="password" id="auth-pass2" autocomplete="new-password"></label>' : ''}
+        ${signup ? `<label class="field"><span class="field-label">Username</span>
+            <span class="input-prefix"><span>@</span><input class="input" id="auth-username" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(authUser)}" placeholder="ex: andrei.fit"></span>
+            <span class="field-hint" id="auth-user-hint">3–20 caractere: litere mici, cifre, „.” și „_”; începe cu o literă.</span></label>` : ''}
+        <label class="field"><span class="field-label">Email</span><input class="input" type="email" id="auth-email" autocomplete="email" maxlength="254" value="${esc(authEmail)}" placeholder="nume@exemplu.ro"></label>
+        <label class="field"><span class="field-label">Parolă</span><input class="input" type="password" id="auth-pass" maxlength="128" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? 'minim 8 caractere, cu litere și cifre' : ''}"></label>
+        ${signup ? '<label class="field"><span class="field-label">Repetă parola</span><input class="input" type="password" id="auth-pass2" maxlength="128" autocomplete="new-password"></label>' : ''}
         <div class="auth-error" id="auth-error" role="alert"></div>
         <button type="button" class="btn btn-primary btn-lg w-full" data-action="auth-submit">${icon('login', 17)} ${signup ? 'Creează contul' : 'Intră în cont'}</button>
         ${!signup ? '<button type="button" class="auth-link" data-action="auth-view" data-v="reset">Am uitat parola</button>' : ''}`;
     }
+    return `${close}${brand}${notice}
+      <h1 class="auth-title" id="auth-title">${titles[v]}</h1>
+      <p class="auth-lead">${leads[v]}</p>
+      <div class="auth-form">${form}</div>
+      ${can && v !== 'reset' ? `<div class="auth-or"><span>sau</span></div>
+        <button type="button" class="btn btn-google w-full" data-action="auth-google">${GOOGLE_SVG} Continuă cu Google</button>` : ''}
+      ${v !== 'reset' && !authOpts.closable ? `<div class="auth-or"><span>${can ? 'sau fără cont' : ''}</span></div>
+        <button type="button" class="btn w-full" data-action="auth-guest">${icon('user', 16)} Continuă ca invitat</button>
+        <p class="field-hint text-center mt-2">Ca invitat, datele stau doar pe acest dispozitiv. Îți poți face cont oricând din Setări.</p>` : ''}`;
+  }
 
-    root.innerHTML = `<div class="auth-screen" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-      <div class="auth-card">
-        ${authOpts.closable ? `<button type="button" class="icon-btn auth-close" data-action="auth-close" aria-label="Închide">${icon('x', 18)}</button>` : ''}
-        <div class="auth-brand">
-          <span class="brand-mark">${icon('dumbbell', 22)}</span>
-          <span class="brand-name">GymLog <b>Pro</b></span>
-        </div>
-        <h1 class="auth-title" id="auth-title">${titles[authView]}</h1>
-        <p class="auth-lead">${leads[authView]}</p>
-        <div class="auth-form">${form}</div>
-        ${can && authView !== 'reset' ? `<div class="auth-or"><span>sau</span></div>
-          <button type="button" class="btn btn-google w-full" data-action="auth-google">${google} Continuă cu Google</button>` : ''}
-        ${authView !== 'reset' ? `<div class="auth-or"><span>${can ? 'sau fără cont' : ''}</span></div>
-          <button type="button" class="btn w-full" data-action="auth-guest">${icon('user', 16)} Continuă ca invitat</button>
-          <p class="field-hint text-center mt-2">Ca invitat, datele stau doar pe acest dispozitiv. Îți poți face cont oricând din Setări.</p>` : ''}
-      </div>
-    </div>`;
+  function renderWelcome() {
+    const root = $('#auth-root');
+    if (!root) return;
+    let screen = $('.auth-screen', root);
+    if (!screen) {
+      root.innerHTML = `<div class="auth-screen" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div class="auth-card" id="auth-card"></div></div>`;
+      screen = $('.auth-screen', root);
+    }
+    screen.classList.toggle('is-greeting', authView === 'greeting');
+    screen.classList.toggle('is-overlay', !!authOpts.closable);
+    $('#auth-card').innerHTML = authCardHTML();
     document.body.classList.add('auth-open');
-    setTimeout(() => { const i = $('#auth-email'); if (i && !i.value) i.focus(); }, 50);
+    document.body.classList.remove('booting');
+    setInert(true);
+    const first = authView === 'username' || authView === 'signup' ? $('#auth-username') : $('#auth-email');
+    if (first && !first.value && !isMobile()) setTimeout(() => first.focus(), 30);
+    if (authView === 'username' && $('#auth-username') && $('#auth-username').value) checkUsernameLive($('#auth-username'));
+  }
+
+  /* Salutul de după logare: scurt (≈1,3 s), se poate sări cu o atingere; fără animație dacă
+   * sistemul cere „mișcare redusă”. */
+  let greetTimer = null;
+  let greetDone = null;
+  function showGreeting(name, done) {
+    showAuthState('greeting', { name });
+    greetDone = done;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    clearTimeout(greetTimer);
+    greetTimer = setTimeout(finishGreeting, reduce ? 900 : 1350);
+  }
+  function finishGreeting() {
+    if (!greetDone) return;
+    clearTimeout(greetTimer);
+    const done = greetDone;
+    greetDone = null;
+    const screen = $('.auth-screen');
+    done();                                   // aplicația se desenează sub ecranul de salut
+    if (screen) {
+      const root = $('#auth-root');
+      root.innerHTML = '';
+      root.appendChild(screen);
+      screen.classList.add('is-leaving');
+      setTimeout(() => { if (screen.parentNode) screen.remove(); }, 260);
+    }
   }
 
   function authError(msg) {
@@ -2223,38 +2823,127 @@
   }
   function authBusy(btn, busy, text) {
     if (!btn) return;
-    if (busy) { btn.dataset.label = btn.innerHTML; btn.innerHTML = text; btn.disabled = true; } else if (btn.dataset.label) { btn.innerHTML = btn.dataset.label; btn.disabled = false; }
+    if (busy) { btn.dataset.label = btn.innerHTML; btn.textContent = text; btn.disabled = true; } else if (btn.dataset.label) { btn.innerHTML = btn.dataset.label; btn.disabled = false; }
+  }
+  /* Parolă: minim 8 caractere, cel puțin o literă și o cifră (aceeași politică se poate
+   * impune și din Firebase Console → Authentication → Settings → Password policy). */
+  function passwordProblem(p) {
+    if (p.length < 8) return 'Parola trebuie să aibă minim 8 caractere.';
+    if (p.length > 128) return 'Parola are maxim 128 de caractere.';
+    if (!/[A-Za-z]/.test(p) || !/[0-9]/.test(p)) return 'Parola trebuie să conțină cel puțin o literă și o cifră.';
+    return '';
+  }
+
+  /* Verificare live a username-ului (format imediat, disponibilitate după o scurtă pauză). */
+  let userCheckTimer = null;
+  let userCheckSeq = 0;
+  function setUserHint(text, st) {
+    const h = $('#auth-user-hint');
+    if (h) { h.textContent = text; h.dataset.st = st || ''; }
+  }
+  function checkUsernameLive(input) {
+    const raw = input.value;
+    const name = Sync.normUsername(raw);
+    if (raw !== name && raw.toLowerCase() === name) input.value = name;
+    clearTimeout(userCheckTimer);
+    const seq = ++userCheckSeq;
+    const problem = Sync.usernameProblem(name);
+    if (!name) { setUserHint('3–20 caractere: litere mici, cifre, „.” și „_”; începe cu o literă.', ''); return; }
+    if (problem) { setUserHint(problem, 'bad'); return; }
+    if (session && session.username === name) { setUserHint('Acesta e username-ul tău actual.', 'ok'); return; }
+    setUserHint('Se verifică…', 'wait');
+    userCheckTimer = setTimeout(async () => {
+      const free = await Sync.usernameAvailable(name, session && session.uid);
+      if (seq !== userCheckSeq) return;
+      if (free === true) setUserHint('@' + name + ' e liber.', 'ok');
+      else if (free === false) setUserHint('@' + name + ' e deja folosit — alege altul.', 'bad');
+      else setUserHint('Nu am putut verifica acum; se verifică la salvare.', '');
+    }, 450);
   }
 
   async function authSubmit() {
+    if (authView === 'username') { saveUsername(); return; }
     const btn = $('.auth-screen [data-action="auth-submit"]');
     const email = (($('#auth-email') || {}).value || '').trim();
     authEmail = email;
     authError('');
-    if (!/^\S+@\S+\.\S+$/.test(email)) { authError('Scrie o adresă de email validă.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 254) { authError('Scrie o adresă de email validă.'); return; }
     if (authView === 'reset') {
       authBusy(btn, true, 'Se trimite…');
       try {
         await Sync.resetPassword(email);
         authView = 'login';
         renderWelcome();
-        toast(`Ți-am trimis un email de resetare la ${esc(email)} (verifică și folderul Spam).`, 'success', 6000);
+        toast(`Dacă există un cont pentru ${esc(email)}, ți-am trimis un email de resetare (verifică și Spam).`, 'success', 6000);
       } catch (e) { authBusy(btn, false); authError(Sync.friendly(e)); }
       return;
     }
     const pass = ($('#auth-pass') || {}).value || '';
+    let username = null;
     if (authView === 'signup') {
-      if (pass.length < 6) { authError('Parola trebuie să aibă minim 6 caractere.'); return; }
+      username = Sync.normUsername(($('#auth-username') || {}).value);
+      authUser = username;
+      const up = Sync.usernameProblem(username);
+      if (up) { authError(up); $('#auth-username').focus(); return; }
+      const pp = passwordProblem(pass);
+      if (pp) { authError(pp); return; }
       if (pass !== (($('#auth-pass2') || {}).value || '')) { authError('Parolele nu coincid.'); return; }
+      authBusy(btn, true, 'Se verifică username-ul…');
+      const free = await Sync.usernameAvailable(username, null);
+      if (free === false) { authBusy(btn, false); authError('Username-ul @' + username + ' e deja folosit — alege altul.'); return; }
     } else if (!pass) { authError('Scrie parola.'); return; }
     authBusy(btn, true, authView === 'signup' ? 'Se creează contul…' : 'Se conectează…');
     try {
-      const user = authView === 'signup' ? await Sync.signUpEmail(email, pass) : await Sync.signInEmail(email, pass);
-      enterAccount(user);
+      if (authView === 'signup') {
+        const user = await Sync.signUpEmail(email, pass);
+        try {
+          await Sync.claimUsername(user.uid, username);
+        } catch (e) {
+          // Contul s-a creat; username-ul îl alegi pe ecranul următor (ocupat între timp / reguli vechi).
+          lockApp();
+          session = { mode: 'account', uid: user.uid, email: user.email, name: user.name, username: null };
+          S.setSession(session);
+          showAuthState('username', { mandatory: true, allowSkip: e.code === 'gymlog/rules-outdated' });
+          authError(e.message || Sync.friendly(e));
+          return;
+        }
+        enterAccount(user, { username });
+      } else {
+        enterAccount(await Sync.signInEmail(email, pass));
+      }
     } catch (e) {
       authBusy(btn, false);
       authError(Sync.friendly(e));
     }
+  }
+
+  async function saveUsername() {
+    const btn = $('.auth-screen [data-action="username-save"]');
+    const input = $('#auth-username');
+    const name = Sync.normUsername(input && input.value);
+    authUser = name;
+    authError('');
+    const problem = Sync.usernameProblem(name);
+    if (problem) { authError(problem); return; }
+    if (!isAccount()) return;
+    authBusy(btn, true, 'Se salvează…');
+    try {
+      await Sync.claimUsername(session.uid, name);
+    } catch (e) {
+      authBusy(btn, false);
+      authError(e.message || Sync.friendly(e));
+      if (e.code === 'gymlog/rules-outdated' || e.code === 'unavailable') { authData.allowSkip = true; const keep = name; renderWelcome(); authError(e.message || Sync.friendly(e)); $('#auth-username').value = keep; }
+      return;
+    }
+    const wasMandatory = !!authData.mandatory;
+    session.username = name;
+    S.setSession(session);
+    authUser = '';
+    if (wasMandatory) { enterApp(true); return; }
+    closeWelcome();
+    renderAcctChip();
+    refreshAccountCard();
+    toast('Username-ul tău este acum @' + esc(name) + '.', 'success');
   }
 
   async function authGoogle() {
@@ -2271,6 +2960,7 @@
 
   function onClick(e) {
     if (e.target.id === 'modal-backdrop') { closeModal(false); return; }
+    if (authView === 'greeting' && greetDone && e.target.closest('.auth-screen')) { finishGreeting(); return; }
     const el = e.target.closest('[data-action]');
     if (!el || el.tagName === 'INPUT' || el.tagName === 'SELECT') return;
     if (el.disabled) return;
@@ -2299,11 +2989,15 @@
         const slot = $('.delta-slot', c.cell);
         if (slot) slot.innerHTML = deltaHTML(c.wex, c.key, c.set, refSet(getRef(c.wex), c.key));
       }
+      t.classList.toggle('is-invalid', !!clean && !validField(field, v));
+      refreshExMeta(c.exIdx);
       updateSaveBar();
       commit();
       return;
     }
     if (t.dataset.draft === 'note' && state.draft) { state.draft.note = t.value; commit(); return; }
+
+    if (t.id === 'auth-username') { checkUsernameLive(t); return; }
 
     // --- căutare exerciții ---
     if (t.id === 'picker-search') { $('#picker-list').innerHTML = pickerListHTML(t.value); return; }
@@ -2321,6 +3015,47 @@
       commit();
       refreshBody(false);
     }
+  }
+
+  /* Starea exercițiului (chip + chenar verde) fără să redesenez câmpurile. */
+  function refreshExMeta(exIdx) {
+    const card = $('#ex-list [data-ex="' + exIdx + '"]');
+    const wex = state.draft && state.draft.exercises[exIdx];
+    if (!card || !wex) return;
+    const chip = $('[data-ex-status]', card);
+    if (chip) chip.outerHTML = statusChipHTML(wex);
+    card.classList.toggle('is-complete', exStatus(wex).key === 'gata');
+  }
+  /* kg: 0–1000 (zecimale cu virgulă sau punct); repetări: 1–999, numere întregi. */
+  function validField(field, v) {
+    if (field === 'reps' || field === 'drop-reps') return Number.isInteger(v) && v >= 1 && v <= 999;
+    return Number.isFinite(v) && v >= 0 && v <= 1000;
+  }
+  /* La ieșirea din câmp: afișarea uniformă a valorii (41.5 → 41,5; 41,50 → 41,5). */
+  function onFocusOut(e) {
+    const t = e.target;
+    if (!t.classList || !t.classList.contains('num') || !t.closest('#ex-list')) return;
+    const c = ctxFrom(t);
+    if (!c || !c.set) return;
+    const f = t.dataset.field;
+    const holder = f === 'drop-kg' || f === 'drop-reps' ? c.set.drops[c.dropIdx] : c.set;
+    if (!holder) return;
+    const key = f === 'kg' || f === 'drop-kg' ? 'kg' : 'reps';
+    let v = holder[key];
+    if (isNum(v) && !validField(f, v)) {
+      // valoare în afara limitelor → nu o păstrăm (altfel ar strica statisticile)
+      holder[key] = null;
+      v = null;
+      t.value = '';
+      t.classList.remove('is-invalid');
+      toast(key === 'kg' ? 'Greutatea trebuie să fie între 0 și 1000 kg.' : 'Repetările trebuie să fie un număr între 1 și 999.', 'warn');
+      commit();
+      refreshExMeta(c.exIdx);
+      updateDraftUI();
+      return;
+    }
+    if (key === 'kg' && isNum(v)) { holder.kg = Math.round(v * 100) / 100; t.value = fmtInput(holder.kg); }
+    t.classList.remove('is-invalid');
   }
 
   function onChange(e) {
@@ -2427,48 +3162,50 @@
   function init() {
     C.init();
     PWA.init();
-
-    // Sesiunea: invitat sau cont. Din fișier (dublu-click) conturile nu merg → direct invitat.
-    session = S.getSession();
-    if (!session && location.protocol === 'file:') session = { mode: 'guest' };      // nepersistată
-    if (session && session.mode === 'account' && !Sync.available()) session = { mode: 'guest' };
-    const res = S.load(isAccount() ? session.uid : 'guest');
-    state = res.state;
+    state = D.createEmptyState();          // nimic afișat până nu știm cine folosește aplicația
     Timer.mount();
+    Fab.mount();
 
-    S.onSaved(() => { setSaveStatus('saved'); if (isAccount()) Sync.notifyChange(); });
-    Sync.onStatus(() => {
-      setSaveStatus('saved');
-      const card = $('#account-card');
-      if (card && currentTab === 'settings') card.outerHTML = accountCardHTML();
-    });
-    setSaveStatus(S.isAvailable() ? 'saved' : 'off');
-    renderAcctChip();
+    S.onSaved(() => { setSaveStatus('saved'); if (isAccount() && unlocked) Sync.notifyChange(); });
+    Sync.onStatus(() => { if (!unlocked) return; setSaveStatus('saved'); refreshAccountCard(); });
 
     document.addEventListener('click', onClick);
     document.addEventListener('input', onInput);
     document.addEventListener('change', onChange);
     document.addEventListener('keydown', onKeydown);
-    window.addEventListener('hashchange', () => setTab(HASH_TO_TAB[location.hash.slice(1)] || 'log'));
+    document.addEventListener('focusout', onFocusOut);
+    window.addEventListener('hashchange', onRoute);
+    mqMobile.addEventListener('change', () => { if (unlocked && currentTab === 'log') onRoute(); });
 
-    // Durata antrenamentului în lucru se actualizează în bara de salvare.
+    // Durata antrenamentului în lucru se actualizează în rezumat.
     setInterval(() => {
-      const el = $('[data-duration]');
+      if (!unlocked || !state || !state.draft) return;
       const m = draftMinutes(state.draft);
-      if (el && m) el.textContent = m;
+      $$('[data-duration]').forEach((el) => { if (m) el.textContent = m; });
     }, 15000);
 
-    const fromHash = HASH_TO_TAB[location.hash.slice(1)];
-    setTab(fromHash || state.ui.tab || 'log');
-
-    if (!session) openWelcome({ closable: false });   // prima deschidere: cont sau invitat
-    else if (isAccount()) startAccountSync();
-
-    if (res.source === 'corrupt') toast('Datele salvate erau corupte — am pornit de la zero.', 'warn', 5000);
+    // Sesiunea: invitat sau cont. Din fișier (dublu-click) conturile nu merg → direct invitat.
+    const saved = S.getSession();
+    const p = parseHash();
+    lastRoute = { tab: p.tab, sub: p.sub };
+    if (saved && saved.mode === 'account' && Sync.available()) {
+      session = null;
+      resumeAccount(saved);
+    } else if (saved || location.protocol === 'file:') {
+      session = { mode: 'guest' };
+      const res = S.load('guest');
+      state = res.state;
+      lastRoute = { tab: null, sub: '' };
+      unlockApp();
+      if (res.source === 'corrupt') toast('Datele salvate erau corupte — am pornit de la zero.', 'warn', 5000);
+    } else {
+      session = null;
+      openWelcome({ closable: false });   // prima deschidere: cont sau invitat
+    }
     if (!S.isAvailable()) toast('Salvarea automată nu e disponibilă în acest browser — folosește Export JSON.', 'warn', 6000);
 
-    // Expus pentru depanare și pentru scriptul de screenshot-uri.
-    window.GymApp = { get state() { return state; }, get session() { return session; }, go, Timer, toast, render, PWA, Sync };
+    // Expus pentru depanare și pentru testele automate.
+    window.GymApp = { get state() { return state; }, get session() { return session; }, get unlocked() { return unlocked; }, go, Timer, toast, render, PWA, Sync, version: APP_VERSION };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

@@ -10,3 +10,6 @@
 !/js/
 !/icons/
 !/README.md
+!/firestore.rules
+!/tests/
+/tests/capturi/

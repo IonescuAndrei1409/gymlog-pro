@@ -3,11 +3,9 @@
  * ---------------------------------------------------------------------
  * Datele de conectare la proiectul Firebase "gymlog-pro-c023a"
  * (Console → Project settings → Your apps → Web). Sunt PUBLICE prin felul
- * în care e făcut Firebase: securitatea vine din regulile Firestore —
- *   match /users/{uid}/{document=**} {
- *     allow read, write: if request.auth != null && request.auth.uid == uid;
- *   }
- * (fiecare cont își citește și scrie doar datele lui).
+ * în care e făcut Firebase: securitatea vine din regulile Firestore din
+ * fișierul firestore.rules (fiecare cont își citește și scrie doar datele lui,
+ * cu validarea datelor pe server și username-uri unice).
  *
  * Dacă e null, aplicația merge doar în modul invitat.
  * ===================================================================== */

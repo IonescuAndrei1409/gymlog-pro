@@ -19,7 +19,8 @@
 
   const KEY = 'gymlog-pro/v1';
   const SESSION_KEY = 'gymlog-pro/session';
-  const SCHEMA = 2;
+  const SCHEMA = 3;
+  const BACKUP_KEY = 'gymlog-pro/backup/';
 
   let available = null;     // localStorage funcționează? (poate fi blocat în modul privat)
   let scope = 'guest';      // 'guest' sau uid-ul contului
@@ -69,51 +70,66 @@
   const getSession = () => readJSON(SESSION_KEY, null);
   const setSession = (s) => writeJSON(SESSION_KEY, s);
 
-  /* ---------- Normalizare ---------- */
+  /* ---------- Normalizare + validare ----------
+   * Tot ce intră în aplicație (localStorage, import JSON, date din cloud) trece pe aici:
+   * tipuri, lungimi maxime, intervale numerice, ID-uri sigure (folosite ca nume de
+   * documente în Firestore) și culori valide. Ce nu e valid se repară sau se elimină. */
+  const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+  const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+  const LIMITS = { kgMax: 1000, repsMax: 999, title: 120, note: 2000, name: 60, subtitle: 80, tag: 40, gym: 40, label: 40, exercises: 60, sets: 30, drops: 10 };
+  const validId = (v) => typeof v === 'string' && ID_RE.test(v);
+  const rid = (prefix) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
   const num = (v) => {
     if (v === null || v === undefined || v === '') return null;
     const n = typeof v === 'number' ? v : parseFloat(String(v).replace(',', '.'));
     return Number.isFinite(n) ? n : null;
   };
+  const inRange = (v, a, b) => { const n = num(v); return n !== null && n >= a && n <= b ? n : null; };
+  const kgVal = (v) => { const n = inRange(v, 0, LIMITS.kgMax); return n === null ? null : Math.round(n * 100) / 100; };
+  const repsVal = (v) => { const n = inRange(v, 1, LIMITS.repsMax); return n === null ? null : Math.round(n); };
   const isISODate = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const strList = (a, max, itemMax) => (Array.isArray(a) ? a.filter((t) => typeof t === 'string' && t.trim()).map((t) => t.slice(0, itemMax)).slice(0, max) : []);
 
   function normSet(s) {
     s = s || {};
     return {
-      kg: num(s.kg),
-      reps: num(s.reps),
+      kg: kgVal(s.kg),
+      reps: repsVal(s.reps),
       done: !!s.done,
-      drops: Array.isArray(s.drops) ? s.drops.map((d) => ({ kg: num(d && d.kg), reps: num(d && d.reps) })) : [],
+      drops: Array.isArray(s.drops) ? s.drops.slice(0, LIMITS.drops).map((d) => ({ kg: kgVal(d && d.kg), reps: repsVal(d && d.reps) })) : [],
     };
   }
 
   function normExercise(e, i) {
-    if (!e || typeof e.exId !== 'string') return null;
+    if (!e || typeof e.exId !== 'string' || !e.exId || e.exId.length > 80) return null;
     return {
-      uid: e.uid || 'x' + Date.now().toString(36) + i,
+      uid: typeof e.uid === 'string' && e.uid.length <= 80 ? e.uid : 'x' + Date.now().toString(36) + i,
       exId: e.exId,
-      gym: typeof e.gym === 'string' && e.gym.trim() ? e.gym : 'General',
-      tags: Array.isArray(e.tags) ? e.tags.filter((t) => typeof t === 'string') : [],
-      note: typeof e.note === 'string' ? e.note : '',
-      warmup: e.warmup ? { kg: num(e.warmup.kg), reps: num(e.warmup.reps), bw: !!e.warmup.bw, done: !!e.warmup.done } : null,
-      sets: Array.isArray(e.sets) ? e.sets.map(normSet) : [],
+      gym: typeof e.gym === 'string' && e.gym.trim() ? e.gym.slice(0, LIMITS.gym) : 'General',
+      tags: strList(e.tags, 10, LIMITS.tag),
+      note: str(e.note, LIMITS.note),
+      warmup: e.warmup ? { kg: kgVal(e.warmup.kg), reps: repsVal(e.warmup.reps), bw: !!e.warmup.bw, done: !!e.warmup.done } : null,
+      sets: Array.isArray(e.sets) ? e.sets.slice(0, LIMITS.sets).map(normSet) : [],
     };
   }
 
   function normWorkout(w) {
     if (!w || !isISODate(w.date) || !Array.isArray(w.exercises)) return null;
+    const skipped = Array.isArray(w.skipped) ? Array.from(new Set(w.skipped.filter((x) => typeof x === 'string' && x && x.length <= 80))).slice(0, LIMITS.exercises) : [];
     return {
-      id: w.id || 'w-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      id: validId(w.id) ? w.id : rid('w-'),
       date: w.date,
-      templateId: w.templateId || null,
-      title: typeof w.title === 'string' ? w.title : 'Antrenament',
-      tags: Array.isArray(w.tags) ? w.tags : [],
-      note: typeof w.note === 'string' ? w.note : '',
-      exercises: w.exercises.map(normExercise).filter(Boolean),
-      durationMin: num(w.durationMin),           // durata antrenamentului (minute) sau null
+      templateId: typeof w.templateId === 'string' && w.templateId.length <= 80 ? w.templateId : null,
+      title: typeof w.title === 'string' && w.title.trim() ? w.title.slice(0, LIMITS.title) : 'Antrenament',
+      tags: strList(w.tags, 20, LIMITS.tag),
+      note: str(w.note, LIMITS.note),
+      exercises: w.exercises.slice(0, LIMITS.exercises).map(normExercise).filter(Boolean),
+      skipped,                                   // exerciții planificate, dar nelucrate (fără nicio serie)
+      durationMin: inRange(w.durationMin, 1, 600), // durata antrenamentului (minute) sau null
       createdAt: num(w.createdAt) || Date.now(),
       updatedAt: num(w.updatedAt) || Date.now(),
-      editingId: w.editingId || null,            // folosit doar de draft
+      editingId: validId(w.editingId) ? w.editingId : null,   // folosit doar de draft
       firstDoneAt: num(w.firstDoneAt),           // doar draft: momentul primei serii bifate
     };
   }
@@ -123,51 +139,61 @@
     const s = raw && typeof raw === 'object' ? raw : {};
     const out = base;
 
+    const seenW = new Set();
     out.workouts = (Array.isArray(s.workouts) ? s.workouts : [])
       .map(normWorkout).filter(Boolean)
-      .map((w) => { delete w.editingId; delete w.firstDoneAt; return w; })
+      .map((w) => { delete w.editingId; delete w.firstDoneAt; if (seenW.has(w.id)) w.id = rid('w-'); seenW.add(w.id); return w; })
       .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
 
     if (Array.isArray(s.templates) && s.templates.length) {
       out.templates = s.templates
-        .filter((t) => t && t.id && t.name && Array.isArray(t.items))
+        .filter((t) => t && t.id && typeof t.name === 'string' && t.name.trim() && Array.isArray(t.items))
+        .slice(0, 30)
         .map((t) => ({
-          id: String(t.id), name: String(t.name), subtitle: String(t.subtitle || ''),
-          color: t.color || '#7b8cff',
-          items: t.items.filter((it) => it && it.exId).map((it) => ({ exId: it.exId, gym: it.gym || null })),
+          id: validId(String(t.id)) ? String(t.id) : rid('t-'),
+          name: t.name.slice(0, LIMITS.name), subtitle: str(t.subtitle, LIMITS.subtitle),
+          color: HEX_RE.test(t.color) ? t.color : '#7b8cff',
+          items: t.items.filter((it) => it && typeof it.exId === 'string' && it.exId.length <= 80).slice(0, LIMITS.exercises)
+            .map((it) => ({ exId: it.exId, gym: typeof it.gym === 'string' && it.gym ? it.gym.slice(0, LIMITS.gym) : null })),
         }));
       if (!out.templates.length) out.templates = global.GymData.defaultTemplates();
     }
 
+    // Exerciții create de utilizator: grupa veche (5 grupe) → grupa nouă (13), dedusă și din nume.
+    const seenEx = new Set();
     out.customExercises = (Array.isArray(s.customExercises) ? s.customExercises : [])
-      .filter((e) => e && e.id && e.name)
-      .map((e) => ({ id: e.id, name: e.name, muscle: e.muscle || '', group: e.group || 'arms', bodyweight: !!e.bodyweight, custom: true }));
+      .filter((e) => e && validId(e.id) && typeof e.name === 'string' && e.name.trim() && !seenEx.has(e.id) && seenEx.add(e.id))
+      .slice(0, 300)
+      .map((e) => ({ id: e.id, name: e.name.trim().slice(0, LIMITS.name), muscle: str(e.muscle, LIMITS.label), group: global.GymData.resolveGroup(e.group, e.name), bodyweight: !!e.bodyweight, custom: true }));
 
     const gyms = Array.isArray(s.gyms) ? s.gyms : [];
-    out.gyms = Array.from(new Set([...global.GymData.GYMS, ...gyms.filter((g) => typeof g === 'string' && g.trim())]));
+    out.gyms = Array.from(new Set([...global.GymData.GYMS, ...gyms.filter((g) => typeof g === 'string' && g.trim()).map((g) => g.trim().slice(0, LIMITS.gym))])).slice(0, 50);
 
-    Object.assign(out.profile, s.profile || {});
-    out.profile.age = num(out.profile.age);
-    out.profile.height = num(out.profile.height);
-    out.profile.activity = num(out.profile.activity) || 1.55;
-    out.profile.targetWeight = num(out.profile.targetWeight);
+    const p = s.profile && typeof s.profile === 'object' ? s.profile : {};
+    out.profile.sex = p.sex === 'F' ? 'F' : 'M';
+    out.profile.goal = ['hipertrofie', 'forta', 'definire'].includes(p.goal) ? p.goal : 'hipertrofie';
+    out.profile.age = inRange(p.age, 10, 100);
+    out.profile.height = inRange(p.height, 100, 250);
+    out.profile.activity = inRange(p.activity, 1, 2.5) || 1.55;
+    out.profile.targetWeight = inRange(p.targetWeight, 30, 300);
 
     out.weightLog = (Array.isArray(s.weightLog) ? s.weightLog : [])
-      .filter((e) => e && isISODate(e.date) && num(e.kg))
+      .filter((e) => e && isISODate(e.date) && inRange(e.kg, 20, 400))
       .map((e) => ({ date: e.date, kg: num(e.kg) }))
       .sort((a, b) => a.date.localeCompare(b.date));
 
     // Măsurători: lista lipsește la datele vechi → lista implicită; o listă goale e păstrată.
     if (Array.isArray(s.measureTypes)) {
       out.measureTypes = s.measureTypes
-        .filter((m) => m && m.id && m.label)
-        .map((m) => Object.assign({ id: String(m.id), label: String(m.label) }, m.hidden ? { hidden: true } : {}));
+        .filter((m) => m && validId(String(m.id)) && typeof m.label === 'string' && m.label.trim())
+        .slice(0, 40)
+        .map((m) => Object.assign({ id: String(m.id), label: m.label.slice(0, LIMITS.label) }, m.hidden ? { hidden: true } : {}));
     }
     out.measureLog = (Array.isArray(s.measureLog) ? s.measureLog : [])
       .filter((e) => e && isISODate(e.date) && e.values && typeof e.values === 'object')
       .map((e) => {
         const values = {};
-        Object.keys(e.values).forEach((k) => { const n = num(e.values[k]); if (n > 0) values[k] = n; });
+        Object.keys(e.values).forEach((k) => { const n = inRange(e.values[k], 1, 400); if (n && validId(k)) values[k] = n; });
         return { date: e.date, values };
       })
       .filter((e) => Object.keys(e.values).length)
@@ -176,14 +202,31 @@
     if (s.exerciseRest && typeof s.exerciseRest === 'object') {
       Object.keys(s.exerciseRest).forEach((k) => {
         const n = num(s.exerciseRest[k]);
-        if (n >= 15 && n <= 600) out.exerciseRest[k] = n;
+        if (k.length <= 80 && n >= 15 && n <= 600) out.exerciseRest[k] = n;
       });
     }
 
-    Object.assign(out.settings, s.settings || {});
-    Object.assign(out.ui, s.ui || {});
+    const st = s.settings && typeof s.settings === 'object' ? s.settings : {};
+    const rest = num(st.restSeconds);
+    if (rest >= 15 && rest <= 600) out.settings.restSeconds = rest;
+    if (typeof st.sound === 'boolean') out.settings.sound = st.sound;
+    if (typeof st.fabMin === 'boolean') out.settings.fabMin = st.fabMin;
+
+    const ui = s.ui && typeof s.ui === 'object' ? s.ui : {};
+    if (['log', 'history', 'progress', 'body', 'settings'].includes(ui.tab)) out.ui.tab = ui.tab;
+    if (typeof ui.progressEx === 'string') out.ui.progressEx = ui.progressEx.slice(0, 80);
+    if (typeof ui.progressGym === 'string') out.ui.progressGym = ui.progressGym.slice(0, LIMITS.gym);
+    if (['last', 7, 30, 90, 0].includes(ui.donutRange)) out.ui.donutRange = ui.donutRange;
+    if (['groups', 'zones'].includes(ui.donutView)) out.ui.donutView = ui.donutView;
+    if (typeof ui.compareId === 'string') out.ui.compareId = ui.compareId.slice(0, 80);
+    if (typeof ui.historyFilter === 'string') out.ui.historyFilter = ui.historyFilter.slice(0, 80);
+
     out.draft = s.draft ? normWorkout(s.draft) : null;
-    if (out.draft) out.draft.exercises.forEach((e) => { if (!e.warmup) e.warmup = { kg: null, reps: null, bw: false, done: false }; });
+    if (out.draft) {
+      out.draft.exercises.forEach((e) => { if (!e.warmup) e.warmup = { kg: null, reps: null, bw: false, done: false }; });
+      if (!s.draft.id) out.draft.id = null;
+    }
+    out.schema = SCHEMA;
     return out;
   }
 
@@ -201,7 +244,14 @@
         saveNow(s);
         return { state: s, source: 'new' };
       }
-      return { state: normalize(JSON.parse(raw)), source: 'storage' };
+      const parsed = JSON.parse(raw);
+      // Înainte de migrarea la o schemă nouă păstrăm o copie a datelor vechi (o singură dată).
+      const oldSchema = parsed && typeof parsed.schema === 'number' ? parsed.schema : 1;
+      if (oldSchema < SCHEMA) {
+        const bk = BACKUP_KEY + scope + '/schema' + oldSchema;
+        if (!global.localStorage.getItem(bk)) writeJSON(bk, { savedAt: new Date().toISOString(), schema: oldSchema, data: parsed });
+      }
+      return { state: normalize(parsed), source: 'storage' };
     } catch (e) {
       console.warn('[GymLog] Date corupte în localStorage — pornesc de la zero.', e);
       return { state: global.GymData.createEmptyState(), source: 'corrupt' };
@@ -293,6 +343,10 @@
     get scope() { return scope; },
     exportJSON,
     readImportFile,
+    validId,
+    LIMITS,
+    kgVal,
+    repsVal,
     get lastSavedAt() { return lastSavedAt; },
   };
 })(window);

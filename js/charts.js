@@ -251,7 +251,7 @@
         layout: { padding: 8 },
         plugins: {
           legend: { display: false },
-          gymCenterText: { title: String(dist.total), subtitle: 'serii efective' },
+          gymCenterText: { title: String(dist.total), subtitle: 'serii de lucru' },
           tooltip: {
             callbacks: {
               label: (item) => {

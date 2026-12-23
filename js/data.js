@@ -2,8 +2,9 @@
  * GymLog Pro — js/data.js
  * ---------------------------------------------------------------------
  * Datele "statice" ale aplicației:
- *   • grupele musculare (cu culorile folosite în grafice)
- *   • baza de exerciții
+ *   • grupele musculare (13, grupate pe 6 zone) cu culorile din grafice
+ *   • catalogul de exerciții (RO + denumirea consacrată în engleză)
+ *   • potrivirea automată a grupei pentru exercițiile create de utilizator
  *   • sălile / aparatele (tag-uri)
  *   • cele 4 șabloane de zi (Chest / Leg / Brațe+Umeri+Abd / Back)
  *   • istoricul REAL (9 sesiuni, 22 Sept – 20 Nov 2026), încărcat la cerere
@@ -17,58 +18,218 @@
 (function (global) {
   'use strict';
 
-  /* ---------- Grupe musculare (pentru grafice și filtre) ---------- */
+  /* ---------- Grupe musculare ----------
+   * Cheile sunt stabile (salvate în exercițiile create de utilizator).
+   * zone = gruparea mare folosită în vederea "Pe zone" a graficului. */
   const GROUPS = {
-    legs:  { label: 'Picioare',      color: '#fb923c' },
-    chest: { label: 'Piept',         color: '#f472b6' },
-    back:  { label: 'Spate',         color: '#38bdf8' },
-    arms:  { label: 'Brațe / Umeri', color: '#c084fc' },
-    core:  { label: 'Abdomen',       color: '#2dd4bf' },
+    piept:      { label: 'Piept',      color: '#f472b6', zone: 'piept' },
+    spate:      { label: 'Spate',      color: '#38bdf8', zone: 'spate' },
+    umeri:      { label: 'Umeri',      color: '#818cf8', zone: 'umeri' },
+    biceps:     { label: 'Biceps',     color: '#c084fc', zone: 'brate' },
+    triceps:    { label: 'Triceps',    color: '#e879f9', zone: 'brate' },
+    antebrat:   { label: 'Antebraț',   color: '#94a3b8', zone: 'brate' },
+    abdomen:    { label: 'Abdomen',    color: '#2dd4bf', zone: 'abdomen' },
+    cvadriceps: { label: 'Cvadriceps', color: '#fb923c', zone: 'picioare' },
+    femurali:   { label: 'Femurali',   color: '#f59e0b', zone: 'picioare' },
+    fesieri:    { label: 'Fesieri',    color: '#f87171', zone: 'picioare' },
+    gambe:      { label: 'Gambe',      color: '#facc15', zone: 'picioare' },
+    adductori:  { label: 'Adductori',  color: '#a3e635', zone: 'picioare' },
+    abductori:  { label: 'Abductori',  color: '#4ade80', zone: 'picioare' },
   };
-  const GROUP_ORDER = ['legs', 'chest', 'back', 'arms', 'core'];
+  const GROUP_ORDER = ['piept', 'spate', 'umeri', 'biceps', 'triceps', 'antebrat', 'abdomen', 'cvadriceps', 'femurali', 'fesieri', 'gambe', 'adductori', 'abductori'];
+  const ZONES = {
+    piept:    { label: 'Piept',    color: '#f472b6' },
+    spate:    { label: 'Spate',    color: '#38bdf8' },
+    umeri:    { label: 'Umeri',    color: '#818cf8' },
+    brate:    { label: 'Brațe',    color: '#c084fc' },
+    abdomen:  { label: 'Abdomen',  color: '#2dd4bf' },
+    picioare: { label: 'Picioare', color: '#fb923c' },
+  };
+  const ZONE_ORDER = ['piept', 'spate', 'umeri', 'brate', 'abdomen', 'picioare'];
 
-  /* ---------- Baza de exerciții ----------
-   * id        – cheie stabilă (folosită în istoric)
-   * name      – numele afișat
-   * muscle    – mușchiul principal (text scurt)
-   * group     – cheie din GROUPS
-   * bodyweight – true pentru exerciții cu greutatea corpului (kg = greutate adăugată)
-   */
+  /* ---------- Catalogul de exerciții ----------
+   * id         – cheie STABILĂ (folosită în istoric; nu se schimbă la redenumire)
+   * name       – numele afișat: română + denumirea uzuală în engleză
+   * group      – cheie din GROUPS
+   * muscle     – detaliu opțional (ex: "Deltoid lateral"); implicit = grupa
+   * bodyweight – cu greutatea corpului (kg = greutate adăugată, gol = la liber)
+   * aka        – alte denumiri folosite la căutare (inclusiv numele vechi din aplicație)
+   * Primele 28 de id-uri sunt cele din versiunile anterioare — istoricul rămâne legat de ele. */
+  const x = (id, name, group, o = {}) => Object.assign({ id, name, group }, o);
   const EXERCISES = [
-    // Picioare
-    { id: 'presa',          name: 'Presă picioare',              muscle: 'Cvadricepși',     group: 'legs' },
-    { id: 'gambe',          name: 'Gambe',                       muscle: 'Gambe',           group: 'legs' },
-    { id: 'hams',           name: 'Hams (leg curl)',             muscle: 'Femurali',        group: 'legs' },
-    { id: 'leg_ext',        name: 'Leg extension',               muscle: 'Cvadricepși',     group: 'legs' },
-    { id: 'adductor',       name: 'Adductor',                    muscle: 'Adductori',       group: 'legs' },
-    { id: 'abductor',       name: 'Abductor',                    muscle: 'Fesieri',         group: 'legs' },
-    { id: 'genuflexiuni',   name: 'Genuflexiuni cu bara',        muscle: 'Cvadricepși',     group: 'legs' },
-    { id: 'rdl',            name: 'Îndreptări românești',        muscle: 'Femurali',        group: 'legs' },
-    // Piept
-    { id: 'dips',           name: 'Dips',                        muscle: 'Piept / Triceps', group: 'chest', bodyweight: true },
-    { id: 'chest_incline_db', name: 'Chest press înclinat gantere', muscle: 'Piept superior', group: 'chest' },
-    { id: 'chest_press',    name: 'Chest press aparat',          muscle: 'Piept',           group: 'chest' },
-    { id: 'pec_fly',        name: 'Pec fly aparat',              muscle: 'Piept',           group: 'chest' },
-    { id: 'bench',          name: 'Împins orizontal cu bara',    muscle: 'Piept',           group: 'chest' },
-    // Spate
-    { id: 'tractiuni',      name: 'Tracțiuni',                   muscle: 'Dorsali',         group: 'back', bodyweight: true },
-    { id: 'pulley',         name: 'Pulley scripete',             muscle: 'Spate (mijloc)',  group: 'back' },
-    { id: 'pulldown',       name: 'Scripete pulldown',           muscle: 'Dorsali',         group: 'back' },
-    { id: 'traps',          name: 'Traps gantere',               muscle: 'Trapez',          group: 'back' },
-    { id: 'ramat_gantera',  name: 'Ramat cu gantera',            muscle: 'Dorsali',         group: 'back' },
-    // Brațe & umeri
-    { id: 'umeri_gantere',  name: 'Umeri gantere',               muscle: 'Umeri',           group: 'arms' },
-    { id: 'umeri_aparat',   name: 'Umeri aparat',                muscle: 'Umeri',           group: 'arms' },
-    { id: 'side_delts',     name: 'Side delts',                  muscle: 'Umeri laterali',  group: 'arms' },
-    { id: 'biceps_gantere', name: 'Biceps gantere',              muscle: 'Biceps',          group: 'arms' },
-    { id: 'biceps_cablu',   name: 'Biceps cablu',                muscle: 'Biceps',          group: 'arms' },
-    { id: 'triceps_vbar',   name: 'Triceps V-bar',               muscle: 'Triceps',         group: 'arms' },
-    { id: 'triceps_overhead', name: 'Overhead triceps gantera',  muscle: 'Triceps',         group: 'arms' },
-    { id: 'antebrat',       name: 'Antebraț',                    muscle: 'Antebraț',        group: 'arms' },
-    // Abdomen
-    { id: 'abd_sup',        name: 'Abdomen superior (aparat)',   muscle: 'Abdomen',         group: 'core' },
-    { id: 'abd_inf',        name: 'Abdomen inferior',            muscle: 'Abdomen',         group: 'core' },
+    // ---------- Piept ----------
+    x('bench', 'Împins orizontal cu bara (Bench press)', 'piept', { aka: 'banca piept impins culcat' }),
+    x('db_bench', 'Împins orizontal cu gantere (Dumbbell bench press)', 'piept', { aka: 'banca gantere' }),
+    x('incline_bench', 'Împins înclinat cu bara (Incline bench press)', 'piept', { muscle: 'Piept superior', aka: 'banca inclinata' }),
+    x('chest_incline_db', 'Împins înclinat cu gantere (Incline dumbbell press)', 'piept', { muscle: 'Piept superior', aka: 'chest press inclinat gantere' }),
+    x('decline_bench', 'Împins declinat cu bara (Decline bench press)', 'piept', { muscle: 'Piept inferior' }),
+    x('chest_press', 'Chest press la aparat (Machine chest press)', 'piept', { aka: 'chest press aparat' }),
+    x('incline_machine_press', 'Împins înclinat la aparat (Incline machine press)', 'piept', { muscle: 'Piept superior' }),
+    x('smith_incline', 'Împins înclinat la Smith (Smith incline press)', 'piept', { muscle: 'Piept superior' }),
+    x('pec_fly', 'Fluturări la aparat (Pec deck / Pec fly)', 'piept', { aka: 'pec fly aparat butterfly fluturari' }),
+    x('db_fly', 'Fluturări cu gantere (Dumbbell fly)', 'piept'),
+    x('cable_crossover', 'Fluturări la cablu (Cable crossover)', 'piept', { aka: 'crossover scripete' }),
+    x('low_cable_fly', 'Fluturări la cablu de jos în sus (Low-to-high cable fly)', 'piept', { muscle: 'Piept superior' }),
+    x('dips', 'Flotări la paralele (Dips)', 'piept', { muscle: 'Piept / Triceps', bodyweight: true, aka: 'dips paralele' }),
+    x('pushups', 'Flotări (Push-ups)', 'piept', { bodyweight: true }),
+    x('db_pullover', 'Pullover cu gantera (Dumbbell pullover)', 'piept', { muscle: 'Piept / Dorsali' }),
+    // ---------- Spate ----------
+    x('tractiuni', 'Tracțiuni la bară (Pull-ups)', 'spate', { muscle: 'Dorsali', bodyweight: true, aka: 'tractiuni' }),
+    x('chinups', 'Tracțiuni cu priză inversă (Chin-ups)', 'spate', { muscle: 'Dorsali / Biceps', bodyweight: true }),
+    x('assisted_pullup', 'Tracțiuni asistate la aparat (Assisted pull-up)', 'spate', { muscle: 'Dorsali' }),
+    x('pulldown', 'Tracțiuni la scripete (Lat pulldown)', 'spate', { muscle: 'Dorsali', aka: 'scripete pulldown helcometru' }),
+    x('close_pulldown', 'Tracțiuni la scripete cu priză îngustă (Close-grip pulldown)', 'spate', { muscle: 'Dorsali', aka: 'helcometru priza ingusta' }),
+    x('straight_arm_pulldown', 'Pullover la cablu (Straight-arm pulldown)', 'spate', { muscle: 'Dorsali' }),
+    x('pulley', 'Ramat la scripete orizontal (Seated cable row)', 'spate', { muscle: 'Spate (mijloc)', aka: 'pulley scripete ramat jos' }),
+    x('ramat_gantera', 'Ramat cu gantera (One-arm dumbbell row)', 'spate', { muscle: 'Dorsali' }),
+    x('barbell_row', 'Ramat cu bara (Barbell row)', 'spate', { muscle: 'Spate (mijloc)', aka: 'ramat aplecat' }),
+    x('tbar_row', 'Ramat la bara T (T-bar row)', 'spate', { muscle: 'Spate (mijloc)' }),
+    x('machine_row', 'Ramat la aparat (Machine row)', 'spate', { muscle: 'Spate (mijloc)' }),
+    x('deadlift', 'Îndreptări (Deadlift)', 'spate', { muscle: 'Spate / Lanț posterior', aka: 'indreptari clasice' }),
+    x('back_ext', 'Hiperextensii (Back extension)', 'spate', { muscle: 'Lombari', aka: 'lombari extensii spate' }),
+    x('traps', 'Ridicări de umeri cu gantere (Dumbbell shrugs)', 'spate', { muscle: 'Trapez', aka: 'traps gantere trapez' }),
+    x('barbell_shrug', 'Ridicări de umeri cu bara (Barbell shrugs)', 'spate', { muscle: 'Trapez', aka: 'trapez' }),
+    // ---------- Umeri ----------
+    x('ohp', 'Presă militară cu bara (Overhead press)', 'umeri', { muscle: 'Deltoid anterior', aka: 'military press presa deasupra capului' }),
+    x('umeri_gantere', 'Presă umeri cu gantere (Dumbbell shoulder press)', 'umeri', { aka: 'umeri gantere' }),
+    x('umeri_aparat', 'Presă umeri la aparat (Machine shoulder press)', 'umeri', { aka: 'umeri aparat' }),
+    x('arnold_press', 'Presă Arnold (Arnold press)', 'umeri'),
+    x('side_delts', 'Ridicări laterale cu gantere (Lateral raise)', 'umeri', { muscle: 'Deltoid lateral', aka: 'side delts umeri laterali' }),
+    x('cable_lateral', 'Ridicări laterale la cablu (Cable lateral raise)', 'umeri', { muscle: 'Deltoid lateral' }),
+    x('machine_lateral', 'Ridicări laterale la aparat (Machine lateral raise)', 'umeri', { muscle: 'Deltoid lateral' }),
+    x('front_raise', 'Ridicări frontale (Front raise)', 'umeri', { muscle: 'Deltoid anterior' }),
+    x('rear_delt_fly', 'Fluturări inverse cu gantere (Rear delt fly)', 'umeri', { muscle: 'Deltoid posterior', aka: 'rear delts' }),
+    x('reverse_pec_deck', 'Fluturări inverse la aparat (Reverse pec deck)', 'umeri', { muscle: 'Deltoid posterior', aka: 'rear delts aparat' }),
+    x('face_pull', 'Face pull la cablu (Face pull)', 'umeri', { muscle: 'Deltoid posterior' }),
+    x('upright_row', 'Ramat vertical (Upright row)', 'umeri', { muscle: 'Deltoid lateral / Trapez' }),
+    // ---------- Biceps ----------
+    x('biceps_gantere', 'Flexii biceps cu gantere (Dumbbell curl)', 'biceps', { aka: 'biceps gantere' }),
+    x('barbell_curl', 'Flexii biceps cu bara (Barbell curl)', 'biceps'),
+    x('ez_curl', 'Flexii biceps cu bara EZ (EZ-bar curl)', 'biceps'),
+    x('hammer_curl', 'Flexii ciocan (Hammer curl)', 'biceps', { muscle: 'Biceps / Brahial' }),
+    x('preacher_curl', 'Flexii la banca Scott (Preacher curl)', 'biceps', { aka: 'scott' }),
+    x('incline_curl', 'Flexii pe banca înclinată (Incline dumbbell curl)', 'biceps'),
+    x('concentration_curl', 'Flexii concentrate (Concentration curl)', 'biceps'),
+    x('biceps_cablu', 'Flexii biceps la cablu (Cable curl)', 'biceps', { aka: 'biceps cablu scripete' }),
+    x('machine_curl', 'Flexii biceps la aparat (Machine curl)', 'biceps'),
+    // ---------- Triceps ----------
+    x('triceps_vbar', 'Extensii triceps la cablu cu bară V (V-bar pushdown)', 'triceps', { aka: 'triceps v-bar scripete' }),
+    x('rope_pushdown', 'Extensii triceps la cablu cu frânghie (Rope pushdown)', 'triceps', { aka: 'franghie scripete' }),
+    x('straight_pushdown', 'Extensii triceps la cablu cu bară dreaptă (Straight-bar pushdown)', 'triceps'),
+    x('triceps_overhead', 'Extensii triceps peste cap cu gantera (Overhead dumbbell extension)', 'triceps', { aka: 'overhead triceps gantera' }),
+    x('cable_overhead_ext', 'Extensii triceps peste cap la cablu (Overhead cable extension)', 'triceps'),
+    x('skullcrusher', 'Extensii culcat cu bara EZ (Skull crushers)', 'triceps', { aka: 'french press' }),
+    x('close_grip_bench', 'Împins cu priză îngustă (Close-grip bench press)', 'triceps'),
+    x('bench_dips', 'Flotări la bancă (Bench dips)', 'triceps', { bodyweight: true }),
+    x('kickback', 'Kickback triceps cu gantera (Triceps kickback)', 'triceps'),
+    x('triceps_dip_machine', 'Dips la aparat (Triceps dip machine)', 'triceps'),
+    // ---------- Antebraț ----------
+    x('antebrat', 'Flexii de încheietură (Wrist curl)', 'antebrat', { aka: 'antebrat' }),
+    x('reverse_wrist_curl', 'Extensii de încheietură (Reverse wrist curl)', 'antebrat'),
+    x('reverse_curl', 'Flexii cu priză inversă (Reverse curl)', 'antebrat', { muscle: 'Antebraț / Brahioradial' }),
+    x('farmer_walk', 'Mersul fermierului (Farmer’s walk)', 'antebrat', { muscle: 'Antebraț / Priză', aka: 'farmer carry' }),
+    // ---------- Abdomen ----------
+    x('abd_sup', 'Crunch la aparat — abdomen superior (Ab crunch machine)', 'abdomen', { aka: 'abdomen superior aparat' }),
+    x('abd_inf', 'Abdomen inferior la aparat (Lower ab machine)', 'abdomen', { aka: 'abdomen inferior' }),
+    x('crunch', 'Abdomene pe saltea (Crunches)', 'abdomen', { bodyweight: true, aka: 'abdomene crunch' }),
+    x('reverse_crunch', 'Crunch invers (Reverse crunch)', 'abdomen', { bodyweight: true }),
+    x('cable_crunch', 'Crunch la cablu (Cable crunch)', 'abdomen', { aka: 'abdomen scripete' }),
+    x('hanging_leg_raise', 'Ridicări de picioare la bară (Hanging leg raise)', 'abdomen', { bodyweight: true }),
+    x('knee_raise', 'Ridicări de genunchi la paralele (Captain’s chair knee raise)', 'abdomen', { bodyweight: true }),
+    x('lying_leg_raise', 'Ridicări de picioare culcat (Lying leg raise)', 'abdomen', { bodyweight: true }),
+    x('plank', 'Plank — repetări = secunde (Plank)', 'abdomen', { bodyweight: true, aka: 'planșă' }),
+    x('side_plank', 'Plank lateral — repetări = secunde (Side plank)', 'abdomen', { muscle: 'Oblici', bodyweight: true }),
+    x('russian_twist', 'Rotații rusești (Russian twist)', 'abdomen', { muscle: 'Oblici' }),
+    x('bicycle_crunch', 'Abdomene bicicletă (Bicycle crunch)', 'abdomen', { muscle: 'Oblici', bodyweight: true }),
+    x('ab_wheel', 'Roata pentru abdomen (Ab wheel rollout)', 'abdomen', { bodyweight: true }),
+    x('woodchopper', 'Rotații la cablu pentru oblici (Cable woodchopper)', 'abdomen', { muscle: 'Oblici' }),
+    // ---------- Cvadriceps ----------
+    x('genuflexiuni', 'Genuflexiuni cu bara (Back squat)', 'cvadriceps', { aka: 'squat kniebeuge' }),
+    x('front_squat', 'Genuflexiuni frontale (Front squat)', 'cvadriceps'),
+    x('smith_squat', 'Genuflexiuni la Smith (Smith machine squat)', 'cvadriceps'),
+    x('hack_squat', 'Hack squat la aparat (Hack squat)', 'cvadriceps'),
+    x('goblet_squat', 'Genuflexiuni goblet (Goblet squat)', 'cvadriceps'),
+    x('presa', 'Presă picioare (Leg press)', 'cvadriceps', { aka: 'presa 45' }),
+    x('leg_ext', 'Extensii cvadriceps la aparat (Leg extension)', 'cvadriceps', { aka: 'leg extension extensii picioare' }),
+    x('lunges', 'Fandări cu gantere (Dumbbell lunges)', 'cvadriceps'),
+    x('bulgarian', 'Genuflexiuni bulgărești (Bulgarian split squat)', 'cvadriceps', { aka: 'fandari bulgaresti' }),
+    x('step_up', 'Urcări pe bancă (Step-ups)', 'cvadriceps'),
+    x('pendulum_squat', 'Pendulum squat la aparat (Pendulum squat)', 'cvadriceps'),
+    // ---------- Femurali ----------
+    x('hams', 'Flexii femurale la aparat (Leg curl)', 'femurali', { aka: 'hams leg curl' }),
+    x('lying_leg_curl', 'Flexii femurale culcat (Lying leg curl)', 'femurali'),
+    x('seated_leg_curl', 'Flexii femurale șezând (Seated leg curl)', 'femurali'),
+    x('standing_leg_curl', 'Flexii femurale din picioare (Standing leg curl)', 'femurali'),
+    x('rdl', 'Îndreptări românești (Romanian deadlift)', 'femurali', { aka: 'rdl' }),
+    x('stiff_leg_dl', 'Îndreptări cu picioarele întinse (Stiff-leg deadlift)', 'femurali'),
+    x('good_morning', 'Good morning cu bara (Good morning)', 'femurali'),
+    x('nordic_curl', 'Flexii nordice (Nordic hamstring curl)', 'femurali', { bodyweight: true }),
+    // ---------- Fesieri ----------
+    x('hip_thrust', 'Hip thrust cu bara (Barbell hip thrust)', 'fesieri'),
+    x('hip_thrust_machine', 'Hip thrust la aparat (Hip thrust machine)', 'fesieri'),
+    x('glute_bridge', 'Pod pentru fesieri (Glute bridge)', 'fesieri'),
+    x('cable_kickback', 'Extensii de șold la cablu (Cable glute kickback)', 'fesieri', { aka: 'kickback fesieri' }),
+    x('glute_kickback_machine', 'Aparat pentru fesieri (Glute kickback machine)', 'fesieri'),
+    x('sumo_deadlift', 'Îndreptări sumo (Sumo deadlift)', 'fesieri', { muscle: 'Fesieri / Adductori' }),
+    x('reverse_lunge', 'Fandări înapoi (Reverse lunges)', 'fesieri', { muscle: 'Fesieri / Cvadriceps' }),
+    // ---------- Gambe ----------
+    x('gambe', 'Ridicări pe vârfuri la aparat (Calf raise machine)', 'gambe', { aka: 'gambe calf' }),
+    x('standing_calf', 'Ridicări pe vârfuri din picioare (Standing calf raise)', 'gambe'),
+    x('seated_calf', 'Ridicări pe vârfuri șezând (Seated calf raise)', 'gambe', { muscle: 'Solear' }),
+    x('leg_press_calf', 'Ridicări pe vârfuri la presă (Leg press calf raise)', 'gambe'),
+    x('smith_calf', 'Ridicări pe vârfuri la Smith (Smith calf raise)', 'gambe'),
+    x('single_calf_db', 'Ridicări pe vârfuri pe un picior cu gantera (Single-leg calf raise)', 'gambe'),
+    // ---------- Adductori ----------
+    x('adductor', 'Aparat adductori (Hip adduction machine)', 'adductori', { aka: 'adductor interior coapsa' }),
+    x('cable_adduction', 'Adducții la cablu (Cable hip adduction)', 'adductori'),
+    x('sumo_goblet', 'Genuflexiuni sumo cu gantera (Sumo goblet squat)', 'adductori', { muscle: 'Adductori / Fesieri' }),
+    x('copenhagen', 'Plank Copenhaga — repetări = secunde (Copenhagen plank)', 'adductori', { bodyweight: true }),
+    // ---------- Abductori ----------
+    x('abductor', 'Aparat abductori (Hip abduction machine)', 'abductori', { muscle: 'Abductori / Fesier mijlociu', aka: 'abductor exterior coapsa' }),
+    x('cable_abduction', 'Abducții la cablu (Cable hip abduction)', 'abductori'),
+    x('band_walk', 'Mers lateral cu bandă elastică (Lateral band walk)', 'abductori', { bodyweight: true }),
+    x('side_leg_raise', 'Ridicări laterale de picior culcat (Side-lying leg raise)', 'abductori', { bodyweight: true }),
   ];
+
+  /* ---------- Grupa pentru exercițiile create de utilizator ----------
+   * Datele vechi foloseau 5 grupe mari (legs / chest / back / arms / core).
+   * La migrare: chest → piept, back → spate, core → abdomen; pentru legs / arms
+   * (și pentru orice exercițiu cu grupă lipsă) ghicim din nume, apoi alegem o grupă implicită. */
+  const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const NAME_RULES = [
+    // reguli specifice înaintea celor generale (ex: „ridicări de umeri” = trapez, nu umeri)
+    ['spate', /(shrug|ridicari de umeri|trapez)/],
+    ['umeri', /(reverse pec|fluturari inverse|rear delt|upright row|ramat vertical|face pull)/],
+    ['triceps', /(close.?grip bench|impins cu priza ingusta|bench dips|flotari la banca)/],
+    ['antebrat', /(reverse curl|flexii cu priza inversa)/],
+    ['fesieri', /(sumo deadlift|indreptari sumo)/],
+    ['abductori', /(abduct|exterior coaps|band walk|mers lateral|laterale de picior)/],
+    ['adductori', /(adduct|aductor|interior coaps|copenhag)/],
+    ['abdomen', /(abdom|\babs?\b|crunch|plank|plansa|oblic|russian|leg raise|knee raise|ridicari de (picioare|genunchi)|ab wheel|sit.?up|\babd\b)/],
+    ['gambe', /(gamb|calf|calves|varfuri|solear)/],
+    ['fesieri', /(fesier|glute|hip thrust|\bfund|pod pentru)/],
+    ['femurali', /(femural|hamstring|leg curl|\bhams\b|romanian|\brdl\b|good morning|nordic|picioarele intinse)/],
+    ['antebrat', /(antebrat|wrist|incheietur|forearm|farmer|fermier)/],
+    ['triceps', /(triceps|pushdown|skull|kickback|french press)/],
+    ['biceps', /(biceps|\bcurl\b|ciocan|hammer|scott|preacher)/],
+    ['umeri', /(umer|shoulder|delt|lateral raise|ridicari laterale|militar|arnold|face pull|overhead press|ridicari frontale)/],
+    ['cvadriceps', /(cvadriceps|quad|squat|genuflex|presa picioare|leg press|leg ext|fandar|lunge|step.?up)/],
+    ['spate', /(spate|\bback\b|\blats?\b|pulldown|pull.?up|chin.?up|tractiun|ramat|\brow\b|deadlift|indreptar|shrug|trapez|traps|hiperext|lombar)/],
+    ['piept', /(piept|chest|bench|impins|\bpec|fly|flutur|flotar|push.?up|crossover|\bdips\b)/],
+  ];
+  function inferGroup(name) {
+    const t = fold(name);
+    const hit = NAME_RULES.find(([, re]) => re.test(t));
+    return hit ? hit[0] : null;
+  }
+  const LEGACY = { chest: 'piept', back: 'spate', core: 'abdomen', legs: 'cvadriceps', arms: 'biceps' };
+  /* Grupa validă pentru un exercițiu creat de utilizator (sau null dacă nu se poate deduce). */
+  function resolveGroup(group, name) {
+    if (GROUPS[group]) return group;
+    const guess = inferGroup(name);
+    if (guess) return guess;
+    return LEGACY[group] || null;
+  }
 
   /* ---------- Săli / aparate ----------
    * Tag-ul contează la scripeți și aparate: 50 kg la "Salsa" ≠ 50 kg la "Columbia".
@@ -219,7 +380,7 @@
    * doar cu cele 4 șabloane de zi. */
   function createEmptyState() {
     return {
-      schema: 2,
+      schema: 3,
       workouts: [],
       templates: clone(DEFAULT_TEMPLATES),
       customExercises: [],
@@ -229,8 +390,8 @@
       measureTypes: clone(DEFAULT_MEASURES),
       measureLog: [],
       exerciseRest: {},          // pauza ținută minte pe exercițiu: { exId: secunde }
-      settings: { restSeconds: 90, sound: true },
-      ui: { tab: 'log', progressEx: null, progressGym: 'all', donutRange: 30, compareId: null, historyFilter: 'all' },
+      settings: { restSeconds: 90, sound: true, fabMin: false },
+      ui: { tab: 'log', progressEx: null, progressGym: 'all', donutRange: 30, donutView: 'groups', compareId: null, historyFilter: 'all' },
       draft: null,
     };
   }
@@ -245,7 +406,8 @@
   }
 
   global.GymData = Object.freeze({
-    GROUPS, GROUP_ORDER, EXERCISES, GYMS, NOTE_TAGS,
+    GROUPS, GROUP_ORDER, ZONES, ZONE_ORDER, EXERCISES, GYMS, NOTE_TAGS,
+    inferGroup, resolveGroup, fold,
     REST_PRESETS: [60, 90, 120],
     TEMPLATE_COLORS: ['#f472b6', '#fb923c', '#c084fc', '#38bdf8', '#34d399', '#facc15', '#f87171', '#7b8cff'],
     REAL_HISTORY_COUNT: REAL_HISTORY.length,
