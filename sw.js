@@ -11,7 +11,7 @@
  *
  * La o versiune nouă a aplicației, crește VERSION ca telefoanele să o preia.
  * ===================================================================== */
-const VERSION = 'gymlog-v4';
+const VERSION = 'gymlog-v5';
 const FONTS = 'gymlog-fonts';
 
 const APP_SHELL = [
@@ -21,6 +21,8 @@ const APP_SHELL = [
   './js/data.js',
   './js/storage.js',
   './js/stats.js',
+  './js/coach.js',
+  './js/visuals.js',
   './js/charts.js',
   './js/firebase-config.js',
   './js/auth-sync.js',

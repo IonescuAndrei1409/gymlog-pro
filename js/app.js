@@ -18,12 +18,14 @@
   const D = window.GymData;
   const S = window.GymStorage;
   const St = window.GymStats;
+  const K = window.GymCoach;
+  const V = window.GymVisuals;
   const C = window.GymCharts;
   const Sync = window.GymSync;
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
-  const APP_VERSION = '2.0.0';
+  const APP_VERSION = '2.1.0';
   const BASE_TITLE = document.title;
   let state = null;
   let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
@@ -39,7 +41,7 @@
   let progressRange = 'all';     // perioada graficului pe exercițiu: 30 | 90 | 'all'
   let calMonth = null;           // luna afișată în calendarul din Istoric ('YYYY-MM')
   let measureSel = null;         // măsurătoarea afișată pe grafic (tab-ul Corp)
-  const cache = { refs: new Map(), recs: new Map() };
+  const cache = { refs: new Map(), recs: new Map(), tgts: new Map() };
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -93,6 +95,14 @@
     phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
     wifiOff: '<path d="M2 2l20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.9a10 10 0 0 1 5.2-2.8"/><path d="M19 12.9a10 10 0 0 0-2.2-1.5"/><path d="M2 8.8a15 15 0 0 1 4.2-2.6"/><path d="M22 8.8a15 15 0 0 0-11.3-3.8"/><path d="M12 20h.01"/>',
     bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+    dots: '<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    swap: '<path d="M4 8h14M14 4l4 4-4 4"/><path d="M20 16H6M10 12l-4 4 4 4"/>',
+    pin: '<path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8"/>',
+    plate: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+    share: '<circle cx="6" cy="12" r="2.5"/><circle cx="17.5" cy="6" r="2.5"/><circle cx="17.5" cy="18" r="2.5"/><path d="M8.3 10.9l7-3.7M8.3 13.1l7 3.7"/>',
+    moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+    body: '<circle cx="12" cy="5" r="2.5"/><path d="M6 9.5h12M9 9.5V21M15 9.5V21M9 15h6"/>',
   };
   function icon(name, size = 18, cls = '') {
     return '<svg class="ico ' + cls + '" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
@@ -116,12 +126,13 @@
     S.scheduleSave(state);
     setSaveStatus('saving');
   }
-  function clearCaches() { cache.refs.clear(); cache.recs.clear(); }
+  function clearCaches() { cache.refs.clear(); cache.recs.clear(); cache.tgts.clear(); }
 
   const isAccount = () => !!(session && session.mode === 'account');
 
   /* Indicatorul din antet: "Salvat automat" (invitat) sau starea sincronizării (cont). */
   function setSaveStatus(kind) {
+    Wake.update();
     const el = $('#save-status');
     if (!el) return;
     const txt = $('.txt', el);
@@ -238,6 +249,20 @@
     if (!cache.recs.has(key)) cache.recs.set(key, St.recordFor(state.workouts.filter(refPred()), wex.exId, wex.gym, state.draft.editingId));
     return cache.recs.get(key);
   }
+  /* Ținta de azi (progresie dublă) + stagnarea, memorate la fel ca referința. */
+  const deloadOn = (iso) => !!(state.settings.deloadUntil && state.settings.deloadUntil >= iso);
+  const prefsOf = (exId) => K.prefsFor(state.settings, exInfo(exId));
+  function getTarget(wex) {
+    if (!state.settings.target || state.draft.editingId) return null;
+    const key = wex.exId + '|' + wex.gym + '|' + state.draft.date;
+    if (!cache.tgts.has(key)) {
+      const past = state.workouts.filter(refPred());
+      const t = K.targets({ ref: getRef(wex), info: exInfo(wex.exId), prefs: prefsOf(wex.exId), today: state.draft.date, workouts: past, deload: deloadOn(state.draft.date) });
+      if (t && t.mode === 'progress') t.plateau = K.plateau(past, wex.exId, wex.gym);
+      cache.tgts.set(key, t);
+    }
+    return cache.tgts.get(key);
+  }
   const refSet = (ref, key) => (ref ? (key === 'w' ? ref.wex.warmup : ref.wex.sets[key]) : null);
 
   function renderLog() {
@@ -249,6 +274,7 @@
       Fab.update();
       return;
     }
+    nextTpl = K.nextTemplate(state.templates, state.workouts, exInfo, Date.now());
     el.innerHTML = `
       <div class="page-head">
         <div>
@@ -260,6 +286,7 @@
         <button type="button" class="btn btn-sm" data-action="go" data-tab="settings" data-focus="templates-card">${icon('edit', 15)} Creează / editează șabloane</button>
       </div>
       ${lastSaved && !d ? savedBannerHTML() : ''}
+      ${!d || mobile ? coachStripHTML() : ''}
       ${d && mobile ? continueCardHTML(d) : ''}
       <div class="tpl-grid">${state.templates.map(tplCardHTML).join('')}</div>
       ${d ? (mobile ? '' : draftHTML(d)) : emptyLogHTML()}`;
@@ -288,11 +315,12 @@
     </button>`;
   }
 
+  let nextTpl = null;            // șablonul propus ca „urmează” (calculat la fiecare afișare a listei)
   function tplCardHTML(t, i) {
     const last = St.sortedWorkouts(state.workouts).reverse().find((w) => w.templateId === t.id);
     const active = state.draft && state.draft.templateId === t.id;
     return `<button type="button" class="tpl-card ${active ? 'is-active' : ''}" style="--c:${esc(t.color)}" data-action="start-template" data-id="${esc(t.id)}">
-      ${active ? '<span class="tpl-active-tag">În lucru</span>' : ''}
+      ${active ? '<span class="tpl-active-tag">În lucru</span>' : !state.draft && nextTpl && t.id === nextTpl.id ? '<span class="tpl-active-tag">Urmează</span>' : ''}
       <span class="tpl-num">${i + 1}</span>
       <span class="tpl-name">${esc(t.name)}</span>
       <span class="tpl-sub">${esc(t.subtitle)}</span>
@@ -316,9 +344,11 @@
       <span class="ok-ico">${icon('check', 22)}</span>
       <div class="flex-1 min-w-[220px]">
         <div class="font-bold">Antrenament salvat — ${esc(s.title)}, ${fmtDate(s.date)}</div>
-        <div class="text-sm muted">${U.plural(s.exercises, 'exercițiu', 'exerciții')} · ${U.plural(s.sets, 'serie', 'serii')} · ${num(Math.round(s.volume))} kg ridicate${s.prs ? ` · <b class="t-gold">${U.plural(s.prs, 'record nou', 'recorduri noi')}</b>` : ''}</div>
+        <div class="text-sm muted">${U.plural(s.exercises, 'exercițiu', 'exerciții')} · ${U.plural(s.sets, 'serie', 'serii')} · ${num(Math.round(s.volume))} kg ridicate${s.prs ? ` · <b class="t-gold">${U.plural(s.prs, 'record nou', 'recorduri noi')}</b>` : ''}${s.extra ? ` · <b class="t-gold">1RM estimat mai mare la ${U.plural(s.extra, 'exercițiu', 'exerciții')}</b>` : ''}</div>
       </div>
       <button type="button" class="btn btn-sm" data-action="see-progress" data-id="${esc(s.id)}">${icon('chart', 15)} Vezi progresul</button>
+      <button type="button" class="btn btn-sm" data-action="share-workout" data-id="${esc(s.id)}">${icon('share', 15)} Imagine</button>
+      ${s.tplDiff ? `<button type="button" class="btn btn-sm" data-action="tpl-update" data-id="${esc(s.id)}" title="Ai schimbat exercițiile față de șablon">${icon('reset', 15)} Actualizează șablonul</button>` : ''}
       <button type="button" class="icon-btn" data-action="dismiss-banner" aria-label="Închide mesajul">${icon('x', 16)}</button>
     </div>`;
   }
@@ -370,28 +400,34 @@
     const n = state.draft.exercises.length;
     const ref = getRef(wex);
     const complete = exStatus(wex).key === 'gata';
-    return `<article class="ex-card ${complete ? 'is-complete' : ''}" data-ex="${i}" style="--c:${g.color}">
+    const ss = ssLabel(state.draft.exercises, i);
+    const pin = prefsOf(wex.exId).pin;
+    const mob = isMobile();
+    return `<article class="ex-card ${complete ? 'is-complete' : ''} ${ss ? 'in-ss' : ''}" data-ex="${i}" style="--c:${g.color}">
       <header class="ex-head">
         <div class="ex-title-row">
           <span class="ex-idx">${i + 1}</span>
           <div class="ex-title min-w-0">
             <h3 class="ex-name">${esc(info.name)}</h3>
-            <div class="ex-muscle">${esc(info.muscle || g.label)}${info.muscle && !info.muscle.toLowerCase().includes(g.label.toLowerCase()) ? ' · ' + esc(g.label) : ''}${info.bodyweight ? ' · cu greutatea corpului' : ''} ${statusChipHTML(wex)}</div>
+            <div class="ex-muscle">${esc(info.muscle || g.label)}${info.muscle && !info.muscle.toLowerCase().includes(g.label.toLowerCase()) ? ' · ' + esc(g.label) : ''}${info.bodyweight ? ' · cu greutatea corpului' : ''} ${statusChipHTML(wex)}${ss ? `<span class="ss-chip" title="Superset: faci seriile pe rând, fără pauză între exerciții">${icon('link', 11)} Superset ${ss}</span>` : ''}</div>
           </div>
+          <button type="button" class="icon-btn ex-more" data-action="ex-options" title="Opțiuni: superset, înlocuiește, încălzire, discuri, 1RM, obiectiv" aria-label="Opțiuni pentru ${esc(info.name)}">${icon('dots', 18)}</button>
           <div class="ex-tools">
             <select class="select gym-select ${wex.gym !== 'General' ? 'is-custom' : ''}" data-field="gym" aria-label="Sală / aparat" title="Sala sau aparatul (contează la scripeți)">
-              ${state.gyms.map((gm) => `<option value="${esc(gm)}" ${gm === wex.gym ? 'selected' : ''}>${gm === 'General' ? 'Sală: General' : 'Sală: ' + esc(gm)}</option>`).join('')}
+              ${state.gyms.map((gm) => `<option value="${esc(gm)}" ${gm === wex.gym ? 'selected' : ''}>${mob ? '' : 'Sală: '}${esc(gm)}</option>`).join('')}
               <option value="__new">+ Sală nouă…</option>
             </select>
             <select class="select rest-select" data-field="rest" aria-label="Pauza după fiecare serie" title="Pauza după fiecare serie — ținută minte pentru acest exercițiu">
-              ${D.REST_OPTIONS.map((v) => `<option value="${v}" ${v === restFor(wex.exId) ? 'selected' : ''}>Pauză ${v}s</option>`).join('')}
+              ${D.REST_OPTIONS.map((v) => `<option value="${v}" ${v === restFor(wex.exId) ? 'selected' : ''}>${mob ? '⏱ ' : 'Pauză '}${v}s</option>`).join('')}
             </select>
             <button type="button" class="icon-btn" data-action="ex-up" ${i === 0 ? 'disabled' : ''} title="Mută mai sus" aria-label="Mută mai sus">${icon('up', 16)}</button>
             <button type="button" class="icon-btn" data-action="ex-down" ${i === n - 1 ? 'disabled' : ''} title="Mută mai jos" aria-label="Mută mai jos">${icon('down', 16)}</button>
             <button type="button" class="icon-btn danger" data-action="ex-remove" title="Șterge exercițiul" aria-label="Șterge exercițiul">${icon('trash', 16)}</button>
           </div>
         </div>
+        ${pin ? `<div class="ex-pin">${icon('pin', 13)} <span>${esc(pin)}</span></div>` : ''}
         ${refLineHTML(wex, ref)}
+        ${targetLineHTML(wex)}
       </header>
       <div class="sets-grid">
         ${cellHTML(wex, 'w', wex.warmup, ref)}
@@ -413,17 +449,63 @@
     }
     const r = ref.wex;
     const parts = [];
-    if (pairOk(r.warmup)) parts.push(`<span><em class="k">Înc:</em> ${r.warmup.bw ? '0' : num(r.warmup.kg || 0)}×${r.warmup.reps}</span>`);
+    if (pairOk(r.warmup)) parts.push(`<span><em class="k">Înc:</em> ${r.warmup.bw ? '0' : num(r.warmup.kg || 0)}×${r.warmup.reps}${(r.warmup.drops || []).filter(pairOk).map((dp) => ', ' + U.pair(dp.kg || 0, dp.reps)).join('')}</span>`);
     r.sets.forEach((s, i) => {
       if (!pairOk(s)) return;
       const drops = (s.drops || []).filter(pairOk).map((dp) => ' + ' + U.pair(dp.kg || 0, dp.reps)).join('');
-      parts.push(`<span><em class="k">S${i + 1}:</em> ${U.pair(s.kg || 0, s.reps)}${drops}</span>`);
+      parts.push(`<span><em class="k">S${i + 1}:</em> ${U.pair(s.kg || 0, s.reps)}${drops}${isNum(s.rir) ? ` <small class="muted">RIR ${s.rir}</small>` : ''}</span>`);
     });
     const where = ref.sameGym && r.gym !== 'General' ? ' · ' + esc(r.gym) : '';
     const warn = ref.sameGym ? '' : `<span class="warn">${icon('warn', 13)} altă sală (${esc(r.gym)}) — greutățile pot diferi</span>`;
     const tags = (r.tags || []).length ? `<span class="badge">${esc(r.tags.join(', '))}</span>` : '';
     const fill = parts.length ? `<button type="button" class="ref-fill" data-action="fill-last" title="Completează căsuțele goale cu valorile de data trecută">${icon('copy', 13)} Ca data trecută</button>` : '';
     return `<div class="last-ref">${icon('history', 15)}<span class="lr-title">Ultima dată (${fmtDate(ref.workout.date)}${where}):</span> ${parts.join('<i class="sep">|</i>') || '<span class="muted">doar notițe</span>'} ${tags} ${warn}${fill}</div>`;
+  }
+
+  /* Rândul „Ținta de azi”: ce încerci la fiecare serie, după regula de progresie dublă. */
+  const setTxt = (s, info) => (info.timed ? s.reps + ' s' + (s.kg > 0 ? ' +' + num(s.kg) + ' kg' : '') : s.kg > 0 || !info.bodyweight ? U.pair(s.kg, s.reps) : s.reps + ' rep.');
+  function targetLineHTML(wex) {
+    const t = getTarget(wex);
+    if (!t || !t.sets.some(Boolean)) return '';
+    const info = exInfo(wex.exId);
+    const parts = t.sets.map((s, i) => (s ? `<span class="${s.change === 'kg' ? 'is-kg' : ''}"><em class="k">S${i + 1}:</em> ${setTxt(s, info)}${s.change === 'kg' ? ' ▲' : ''}</span>` : '')).filter(Boolean);
+    const title = t.mode === 'deload' ? 'Descărcare' : t.mode === 'repeat' ? 'Reluare' : 'Ținta de azi';
+    const pl = t.plateau ? `<div class="target-note">${icon('warn', 13)} <span>${U.plural(t.plateau.sessions, 'sesiune', 'sesiuni')} fără să depășești ${U.pair(t.plateau.best.kg, t.plateau.best.reps)} (${fmtDate(t.plateau.best.date)}).</span> <button type="button" class="link-btn" data-action="target-back">Încearcă cu −10%</button></div>` : '';
+    return `<div class="target-line is-${t.mode}" title="${esc(t.reason)}">${icon(t.mode === 'deload' ? 'moon' : 'target', 15)}<span class="lr-title">${title}:</span> ${parts.join('<i class="sep">|</i>')}
+      <button type="button" class="ref-fill is-target" data-action="target-fill" title="Completează căsuțele goale cu ținta">${icon('check', 13)} Folosește</button>
+      <span class="target-why">${esc(t.reason)}</span>${pl}</div>`;
+  }
+
+  /* ---------- Superset ----------
+   * Exercițiile vecine cu același `ss` formează un superset: le faci pe rând, fără pauză între ele. */
+  const newSs = () => 's' + U.uid().slice(-7);
+  function fixSupersets(list) {
+    const seen = new Set();
+    for (let i = 0; i < list.length;) {
+      const id = list[i].ss;
+      if (!id) { i += 1; continue; }
+      let j = i;
+      while (j < list.length && list[j].ss === id) j += 1;
+      if (j - i < 2) delete list[i].ss;
+      else if (seen.has(id)) { const n = newSs(); for (let k = i; k < j; k++) list[k].ss = n; seen.add(n); } else seen.add(id);
+      i = j;
+    }
+    return list;
+  }
+  /* Membrii supersetului din care face parte exercițiul i (indici), sau [i]. */
+  function ssMembers(list, i) {
+    const id = list[i].ss;
+    if (!id) return [i];
+    let a = i; let b = i;
+    while (a > 0 && list[a - 1].ss === id) a -= 1;
+    while (b < list.length - 1 && list[b + 1].ss === id) b += 1;
+    return Array.from({ length: b - a + 1 }, (_, k) => a + k);
+  }
+  function ssLabel(list, i) {
+    if (!list[i].ss) return '';
+    const ids = [];
+    list.forEach((e) => { if (e.ss && !ids.includes(e.ss)) ids.push(e.ss); });
+    return String.fromCharCode(65 + (ids.indexOf(list[i].ss) % 26)) + (ssMembers(list, i).indexOf(i) + 1);
   }
 
   /* Pauza după o serie: cea ținută minte pentru exercițiu, altfel cea implicită. */
@@ -440,6 +522,10 @@
       if (!isNum(dst.reps)) { dst.reps = src.reps; n += 1; }
     };
     fill(wex.warmup, r.warmup, true);
+    if (r.warmup && !(wex.warmup.drops || []).length) {
+      const steps = (r.warmup.drops || []).filter(pairOk);
+      if (steps.length) { wex.warmup.drops = steps.map((dp) => ({ kg: dp.kg, reps: dp.reps })); n += steps.length * 2; }
+    }
     r.sets.forEach((s, i) => {
       if (!pairOk(s)) return;
       while (wex.sets.length <= i) wex.sets.push(emptySet());
@@ -468,6 +554,8 @@
     const bw = isW && set.bw;
     const phKg = rset && pairOk(rset) ? (rset.bw ? '0' : num(rset.kg || 0)) : (bwEx ? 'liber' : '–');
     const phReps = rset && pairOk(rset) ? rset.reps : '–';
+    const timed = !!exInfo(wex.exId).timed;
+    const unit = timed ? 's' : 'rep';
     return `<div class="set-cell ${isW ? 'is-warmup' : ''} ${set.done ? 'is-done' : ''}" data-set="${key}">
       <div class="cell-label-wrap">
         <span class="cell-label"><span class="cl-long">${label}</span><span class="cl-short" aria-hidden="true">${short}</span></span>
@@ -476,27 +564,37 @@
       <div class="pair">
         <label class="num-wrap"><input class="num" data-field="kg" inputmode="decimal" enterkeyhint="next" autocomplete="off" maxlength="7" placeholder="${bw ? 'liber' : phKg}" value="${bw ? '' : fmtInput(set.kg)}" ${bw ? 'disabled' : ''} aria-label="${label}: kilograme"><span class="unit">kg</span></label>
         <span class="times">×</span>
-        <label class="num-wrap"><input class="num" data-field="reps" inputmode="numeric" enterkeyhint="next" autocomplete="off" maxlength="3" placeholder="${phReps}" value="${isNum(set.reps) ? set.reps : ''}" aria-label="${label}: repetări"><span class="unit">rep</span></label>
+        <label class="num-wrap"><input class="num" data-field="reps" inputmode="numeric" enterkeyhint="next" autocomplete="off" maxlength="3" placeholder="${phReps}" value="${isNum(set.reps) ? set.reps : ''}" aria-label="${label}: ${timed ? 'secunde' : 'repetări'}"><span class="unit">${unit}</span></label>
       </div>
       <button type="button" class="check-btn ${set.done ? 'is-on' : ''}" data-action="done" aria-pressed="${set.done}" title="${set.done ? 'Seria e bifată (apasă ca să o debifezi)' : 'Bifează seria și pornește pauza'}" aria-label="Bifează ${label}">${icon('check', 16)}</button>
-      ${(set.drops || []).length ? `<div class="drops">${set.drops.map((dp, j) => dropHTML(dp, j, rset)).join('')}</div>` : ''}
+      ${(set.drops || []).length ? `<div class="drops">${set.drops.map((dp, j) => dropHTML(dp, j, rset, isW)).join('')}</div>` : ''}
       <div class="cell-foot">
         ${isW
-          ? `<label class="bw-toggle"><input type="checkbox" data-field="bw" ${set.bw ? 'checked' : ''}> La liber / 0 kg</label>`
-          : '<button type="button" class="drop-btn" data-action="add-drop" title="Adaugă un drop-set în aceeași serie">+ Drop</button>'}
+          ? `<label class="bw-toggle"><input type="checkbox" data-field="bw" ${set.bw ? 'checked' : ''}> La liber / 0 kg</label><button type="button" class="drop-btn" data-action="add-drop" title="Adaugă încă o treaptă de încălzire">+ Treaptă</button>`
+          : (timed ? `<button type="button" class="drop-btn" data-action="hold-open" title="Cronometrează seria">${icon('timer', 13)} Cronometru</button>` : '<button type="button" class="drop-btn" data-action="add-drop" title="Adaugă un drop-set în aceeași serie">+ Drop</button>') + rirHTML(set, label)}
         <span class="delta-slot">${isW ? '' : deltaHTML(wex, key, set, rset)}</span>
       </div>
     </div>`;
   }
 
-  function dropHTML(dp, j, rset) {
+  /* RIR = repetări în rezervă (câte mai puteai face). 0 = până la eșec. Opțional. */
+  const RIR_LABELS = ['RIR 0', 'RIR 1', 'RIR 2', 'RIR 3', 'RIR 4+'];
+  function rirHTML(set, label) {
+    if (!state.settings.rir) return '';
+    const on = isNum(set.rir);
+    return `<select class="rir-select ${on ? 'is-set' : ''} ${set.rir === 0 ? 'is-fail' : ''}" data-field="rir" aria-label="${label}: repetări în rezervă (RIR)" title="RIR = câte repetări mai puteai face. 0 = până la eșec.">
+      <option value="">RIR –</option>${RIR_LABELS.map((l, v) => `<option value="${v}" ${set.rir === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  }
+
+  function dropHTML(dp, j, rset, isW) {
+    const what = isW ? 'Treapta ' + (j + 2) : 'Drop ' + (j + 1);
     const rd = rset && rset.drops && rset.drops[j];
     return `<div class="drop-row" data-drop="${j}">
-      <span class="drop-arrow" title="Drop-set">↳</span>
-      <label class="num-wrap"><input class="num" data-field="drop-kg" inputmode="decimal" enterkeyhint="next" autocomplete="off" maxlength="7" placeholder="${rd && isNum(rd.kg) ? num(rd.kg) : '–'}" value="${fmtInput(dp.kg)}" aria-label="Drop ${j + 1}: kilograme"><span class="unit">kg</span></label>
+      <span class="drop-arrow" title="${isW ? 'Treaptă de încălzire' : 'Drop-set'}">↳</span>
+      <label class="num-wrap"><input class="num" data-field="drop-kg" inputmode="decimal" enterkeyhint="next" autocomplete="off" maxlength="7" placeholder="${rd && isNum(rd.kg) ? num(rd.kg) : '–'}" value="${fmtInput(dp.kg)}" aria-label="${what}: kilograme"><span class="unit">kg</span></label>
       <span class="times">×</span>
-      <label class="num-wrap"><input class="num" data-field="drop-reps" inputmode="numeric" enterkeyhint="next" autocomplete="off" maxlength="3" placeholder="${rd && isNum(rd.reps) ? rd.reps : '–'}" value="${isNum(dp.reps) ? dp.reps : ''}" aria-label="Drop ${j + 1}: repetări"><span class="unit">rep</span></label>
-      <button type="button" class="icon-btn xs danger" data-action="remove-drop" title="Șterge drop-ul" aria-label="Șterge drop-ul ${j + 1}">${icon('x', 12)}</button>
+      <label class="num-wrap"><input class="num" data-field="drop-reps" inputmode="numeric" enterkeyhint="next" autocomplete="off" maxlength="3" placeholder="${rd && isNum(rd.reps) ? rd.reps : '–'}" value="${isNum(dp.reps) ? dp.reps : ''}" aria-label="${what}: repetări"><span class="unit">rep</span></label>
+      <button type="button" class="icon-btn xs danger" data-action="remove-drop" title="Șterge" aria-label="Șterge: ${what}">${icon('x', 12)}</button>
     </div>`;
   }
 
@@ -608,9 +706,10 @@
     return { exIdx, wex, cell, key, set, dropIdx: dropEl ? +dropEl.dataset.drop : null };
   }
 
-  function newDraftExercise(exId, gym) {
+  function newDraftExercise(exId, gym, ss) {
     const g = gym || St.lastGymFor(state.workouts, exId);
     const wex = { uid: 'x' + U.uid(), exId, gym: g, tags: [], note: '', warmup: emptyWarmup(), sets: [] };
+    if (ss) wex.ss = ss;
     const ref = getRef(wex);
     const n = Math.max(3, ref ? ref.wex.sets.filter(pairOk).length : 0);
     for (let i = 0; i < n; i++) wex.sets.push(emptySet());
@@ -628,7 +727,8 @@
     clearCaches();
     lastSaved = null;
     state.draft = { id: null, editingId: null, date: date || U.today(), templateId, title, tags: [], note: '', exercises: [], createdAt: Date.now() };
-    items.forEach((it) => state.draft.exercises.push(newDraftExercise(it.exId, it.gym)));
+    items.forEach((it) => state.draft.exercises.push(newDraftExercise(it.exId, it.gym, it.ss)));
+    fixSupersets(state.draft.exercises);
     commit();
     if (isMobile()) { openSession(); window.scrollTo(0, 0); return; }
     if (currentTab === 'log') renderLog(); else go('log');
@@ -668,23 +768,37 @@
       if (!state.draft.firstDoneAt && !state.draft.editingId) state.draft.firstDoneAt = Date.now();
       ensureAudio();
       const label = exInfo(c.wex.exId).name + ' · ' + (c.key === 'w' ? 'încălzire' : 'seria ' + (c.key + 1));
-      Timer.start(c.key === 'w' ? 60 : restFor(c.wex.exId), label);
+      const mates = c.key === 'w' ? [] : ssMembers(state.draft.exercises, c.exIdx);
+      const next = mates.filter((k) => k > c.exIdx).find((k) => { const st = state.draft.exercises[k].sets[c.key]; return st && !st.done; });
+      if (next !== undefined) {
+        // Superset: fără pauză, treci direct la exercițiul pereche.
+        superNext = { exIdx: next, key: c.key };
+        toast(`Superset: acum <b>${esc(shortName(exInfo(state.draft.exercises[next].exId).name))}</b>, seria ${c.key + 1} — fără pauză.`, 'info', 2600);
+      } else {
+        const rest = Math.max(...(mates.length ? mates : [c.exIdx]).map((k) => restFor(state.draft.exercises[k].exId)));
+        Timer.start(c.key === 'w' ? 60 : rest, label);
+      }
     } else {
       set.done = false;
     }
     commit();
     rerenderEx(c.exIdx);
+    if (superNext) { const t = superNext; superNext = null; Fab.goTo(`#ex-list [data-ex="${t.exIdx}"] [data-set="${t.key}"]`); }
   }
+  let superNext = null;
 
   function cleanEx(wex) {
-    const sets = wex.sets.filter(pairOk).map((s) => ({
-      kg: isNum(s.kg) ? s.kg : 0, reps: s.reps, done: !!s.done,
-      drops: (s.drops || []).filter(pairOk).map((dp) => ({ kg: isNum(dp.kg) ? dp.kg : 0, reps: dp.reps })),
-    }));
+    const cleanDrops = (a) => (a || []).filter(pairOk).map((dp) => ({ kg: isNum(dp.kg) ? dp.kg : 0, reps: dp.reps }));
+    const sets = wex.sets.filter(pairOk).map((s) => Object.assign(
+      { kg: isNum(s.kg) ? s.kg : 0, reps: s.reps, done: !!s.done, drops: cleanDrops(s.drops) },
+      isNum(s.rir) ? { rir: s.rir } : {},
+    ));
     const w = wex.warmup;
     const warmup = pairOk(w) ? { kg: w.bw || !isNum(w.kg) ? 0 : w.kg, reps: w.reps, bw: !!w.bw || !isNum(w.kg) || w.kg === 0, done: !!w.done } : null;
     if (!sets.length && !warmup) return null;
-    return { uid: wex.uid, exId: wex.exId, gym: wex.gym || 'General', tags: wex.tags.slice(), note: (wex.note || '').trim(), warmup, sets };
+    const steps = warmup ? cleanDrops(w.drops) : [];
+    if (steps.length) warmup.drops = steps;
+    return Object.assign({ uid: wex.uid, exId: wex.exId, gym: wex.gym || 'General', tags: wex.tags.slice(), note: (wex.note || '').trim(), warmup, sets }, wex.ss ? { ss: wex.ss } : {});
   }
 
   async function saveWorkout() {
@@ -718,6 +832,7 @@
       });
       if (!ok) return;
     }
+    fixSupersets(exercises);
     const now = Date.now();
     const orig = d.editingId ? state.workouts.find((w) => w.id === d.editingId) : null;
     const w = {
@@ -734,13 +849,35 @@
     state.draft = null;
     clearCaches();
     const prs = St.detectPRs(state.workouts).filter((p) => p.workoutId === w.id).length;
-    lastSaved = { id: w.id, title: tplName(w), date: w.date, exercises: exercises.length, sets: St.workoutSetCount(w), volume: St.workoutVolume(w), prs };
+    lastSaved = { id: w.id, title: tplName(w), date: w.date, exercises: exercises.length, sets: St.workoutSetCount(w), volume: St.workoutVolume(w), prs, extra: orig ? 0 : K.extraRecords(state.workouts, w).filter((x) => x.type === 'e1rm').length, tplDiff: !orig && templateDiffers(w) };
     S.saveNow(state);
     setSaveStatus('saved');
     if (isMobile() && logRoute === 'session') { logRoute = 'picker'; history.replaceState(null, '', '#antrenament'); lastRoute = { tab: 'log', sub: '' }; }
     renderLog();
     window.scrollTo({ top: 0, behavior: 'smooth' });
     toast(prs ? `Antrenament salvat — ${U.plural(prs, 'record nou', 'recorduri noi')}!` : 'Antrenament salvat.', 'success');
+  }
+
+  /* Exercițiile făcute diferă de șablon (adăugate, înlocuite, altă ordine)? Atunci propunem actualizarea lui. */
+  const workoutItems = (w) => w.exercises.map((e) => Object.assign({ exId: e.exId, gym: null }, e.ss ? { ss: e.ss } : {}));
+  function templateDiffers(w) {
+    const t = tplById(w.templateId);
+    if (!t) return false;
+    const done = w.exercises.map((e) => e.exId);
+    const extra = done.some((id) => !t.items.some((it) => it.exId === id));
+    const common = t.items.map((it) => it.exId).filter((id) => done.includes(id));
+    return extra || common.join() !== done.filter((id) => common.includes(id)).join();
+  }
+  /* Șablonul devine lista de azi: întâi ce ai lucrat, în ordinea de azi, apoi ce a fost în tabel și ai sărit
+   * (inclusiv un înlocuitor pe care nu l-ai mai făcut — altfel s-ar pierde și el, și exercițiul inițial). */
+  function updateTemplateFrom(w) {
+    const t = tplById(w.templateId);
+    if (!t) return;
+    const old = new Map(t.items.map((it) => [it.exId, it]));
+    const items = workoutItems(w).map((it) => Object.assign(it, { gym: (old.get(it.exId) || {}).gym || null }));
+    (w.skipped || []).forEach((id) => { if (!items.some((x) => x.exId === id)) items.push(Object.assign({}, old.get(id) || { exId: id, gym: null })); });
+    t.items = fixSupersets(items);
+    commit();
   }
 
   async function discardDraft() {
@@ -797,9 +934,11 @@
   }
   const groupOptionsHTML = (sel) => `<option value="" ${sel ? '' : 'selected'} disabled>Alege grupa…</option>` +
     D.ZONE_ORDER.map((z) => `<optgroup label="${D.ZONES[z].label}">${D.GROUP_ORDER.filter((g) => D.GROUPS[g].zone === z).map((g) => `<option value="${g}" ${g === sel ? 'selected' : ''}>${D.GROUPS[g].label}</option>`).join('')}</optgroup>`).join('');
-  function openExercisePicker() {
+  let swapUid = null;   // uid-ul exercițiului care se înlocuiește (null = adăugare)
+  function openExercisePicker(swap) {
+    swapUid = swap || null;
     openModal({
-      title: 'Adaugă exercițiu în tabel',
+      title: swapUid ? 'Alege exercițiul înlocuitor' : 'Adaugă exercițiu în tabel',
       size: 'lg',
       body: `<label class="relative block mb-4">
           <span class="absolute left-3 top-1/2 -translate-y-1/2 muted">${icon('search', 16)}</span>
@@ -833,7 +972,23 @@
     if (dup) return `Există deja „${dup.name}”${dup.custom ? ' (creat de tine)' : ''} — caută-l în listă.`;
     return '';
   }
+  async function replaceExercise(uid, exId) {
+    const list = state.draft.exercises;
+    const i = list.findIndex((e) => e.uid === uid);
+    if (i < 0) return;
+    const old = list[i];
+    if (isNum(old.warmup.reps) || old.sets.some((x) => isNum(x.kg) || isNum(x.reps))) {
+      const ok = await confirmModal({ title: 'Înlocuiești exercițiul?', message: `<b>${esc(exInfo(old.exId).name)}</b> are valori completate care se vor pierde.`, confirmText: 'Înlocuiește', danger: true });
+      if (!ok) return;
+    }
+    list[i] = newDraftExercise(exId, null, old.ss);
+    commit();
+    closeModal();
+    rerenderExList();
+    toast(`Azi faci <b>${esc(exInfo(exId).name)}</b> în loc de ${esc(shortName(exInfo(old.exId).name))}. Șablonul rămâne neschimbat.`, 'success');
+  }
   function addExerciseToDraft(exId) {
+    if (swapUid) { const u = swapUid; swapUid = null; replaceExercise(u, exId); return; }
     state.draft.exercises.push(newDraftExercise(exId));
     commit();
     closeModal();
@@ -842,6 +997,276 @@
     const card = $('#ex-list [data-ex="' + idx + '"]');
     if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     toast(esc(exInfo(exId).name) + ' a fost adăugat în tabel.', 'success');
+  }
+
+  /* =====================================================================
+   * 1b. OPȚIUNILE UNUI EXERCIȚIU (butonul ⋯ din tabel)
+   * superset · înlocuire · trepte de încălzire · discuri pe bară · 1RM și recorduri ·
+   * interval de repetări, pas de greutate, notă fixă, obiectiv
+   * ===================================================================== */
+  const draftEx = (uid) => (state.draft ? state.draft.exercises.find((e) => e.uid === uid) : null);
+  /* Fereastra poate fi deschisă și pentru un exercițiu care nu e în tabel (din Progres). */
+  const exIdOf = (uid, exId) => { const w = draftEx(uid); return w ? w.exId : exId; };
+  function afterPrefs(msg) {
+    clearCaches();
+    commit();
+    closeModal();
+    if (currentTab === 'log') rerenderExList(); else render();
+    toast(msg, 'success');
+  }
+
+  function openExOptions(uid, exId) {
+    const w = draftEx(uid);
+    const id = exIdOf(uid, exId);
+    if (!id) return;
+    const list = w ? state.draft.exercises : [];
+    const i = list.indexOf(w);
+    const info = exInfo(id);
+    const p = prefsOf(id);
+    const next = list[i + 1]; const prev = list[i - 1];
+    const mates = w ? ssMembers(list, i) : [];
+    const opt = (action, ic, title, sub, attrs = '') => `<button type="button" class="opt-item" data-action="${action}" data-uid="${esc(uid)}" ${attrs}><span class="opt-ico">${icon(ic, 18)}</span><span class="min-w-0"><b>${title}</b><small>${sub}</small></span></button>`;
+    const ssOpts = [];
+    if (w && next && !mates.includes(i + 1)) ssOpts.push(opt('ss-link', 'link', 'Superset cu următorul', esc(shortName(exInfo(next.exId).name)), 'data-dir="1"'));
+    if (prev && !mates.includes(i - 1)) ssOpts.push(opt('ss-link', 'link', 'Superset cu precedentul', esc(shortName(exInfo(prev.exId).name)), 'data-dir="-1"'));
+    if (w && w.ss) ssOpts.push(opt('ss-unlink', 'x', 'Scoate din superset', `acum e ${ssLabel(list, i)}`));
+    const unit = info.timed ? 'secunde' : 'repetări';
+    openModal({
+      title: esc(info.name),
+      body: `<div class="opt-grid" ${w ? '' : 'hidden'}>
+          ${ssOpts.join('')}
+          ${opt('swap-open', 'swap', 'Înlocuiește azi', 'aparat ocupat? alternative pe aceeași grupă')}
+          ${info.timed ? '' : opt('warm-open', 'flame', 'Trepte de încălzire', 'calculate din greutatea de lucru')}
+          ${info.timed || info.bodyweight ? '' : opt('plates-open', 'plate', 'Discuri pe bară', 'ce pui pe fiecare parte')}
+          ${opt('records-open', 'trophy', 'Recorduri și 1RM', 'cele mai bune valori, tabel de greutăți', `data-id="${esc(id)}"`)}
+        </div>
+        <div class="opt-form">
+          <div class="field"><span class="field-label">Interval de ${unit} pentru țintă ${p.customRange ? '' : '<span class="muted">(implicit)</span>'}</span>
+            <div class="flex items-center gap-2"><input class="input input-sm num-center" id="op-min" inputmode="numeric" maxlength="3" value="${p.min}" aria-label="Minim"><span class="muted">–</span><input class="input input-sm num-center" id="op-max" inputmode="numeric" maxlength="3" value="${p.max}" aria-label="Maxim"></div></div>
+          <label class="field"><span class="field-label">Pas de greutate ${p.customStep ? '' : '<span class="muted">(implicit)</span>'}</span>
+            <select class="select select-sm" id="op-step">${Array.from(new Set(K.STEP_OPTIONS.concat(p.step))).sort((a, b) => a - b).map((v) => `<option value="${v}" ${v === p.step ? 'selected' : ''}>+${num(v, 2)} kg</option>`).join('')}</select></label>
+          <div class="field"><span class="field-label">Obiectiv (opțional)</span>
+            <div class="flex items-center gap-2"><input class="input input-sm num-center" id="op-gkg" inputmode="decimal" maxlength="6" placeholder="kg" value="${fmtInput(p.goalKg)}" aria-label="Obiectiv: kilograme"><span class="muted">×</span><input class="input input-sm num-center" id="op-greps" inputmode="numeric" maxlength="3" placeholder="rep" value="${p.goalReps || ''}" aria-label="Obiectiv: repetări"></div></div>
+          <label class="field opt-wide"><span class="field-label">Notă fixă (apare mereu sub numele exercițiului)</span>
+            <input class="input input-sm" id="op-pin" maxlength="160" placeholder="Ex: scaunul pe 4, priză îngustă" value="${esc(p.pin)}" autocomplete="off"></label>
+        </div>`,
+      footer: `<button type="button" class="btn btn-ghost" data-action="opt-reset" data-uid="${esc(uid || '')}" data-id="${esc(id)}">Valori implicite</button><button type="button" class="btn btn-primary" data-action="opt-save" data-uid="${esc(uid || '')}" data-id="${esc(id)}">Salvează</button>`,
+    });
+  }
+  function saveExOptions(uid, exId) {
+    const id = exIdOf(uid, exId);
+    if (!id) return;
+    const info = exInfo(id);
+    const def = K.prefsFor(Object.assign({}, state.settings, { exPrefs: {} }), info);
+    const min = U.parseNum($('#op-min').value); const max = U.parseNum($('#op-max').value);
+    const step = +$('#op-step').value;
+    const gkRaw = $('#op-gkg').value.trim(); const grRaw = $('#op-greps').value.trim();
+    const gk = U.parseNum(gkRaw); const gr = U.parseNum(grRaw);
+    if (!(Number.isInteger(min) && Number.isInteger(max) && min >= 1 && max <= 100 && min < max)) { toast('Intervalul trebuie să fie de forma 8–12 (minimul mai mic decât maximul, cel mult 100).', 'warn', 4500); return; }
+    if ((gkRaw || grRaw) && !(gk >= 0 && gk <= 1000 && gkRaw && Number.isInteger(gr) && gr >= 1 && gr <= 999)) { toast('Obiectivul are nevoie de kg și de repetări (ex: 100 × 5).', 'warn'); return; }
+    const out = {};
+    if (min !== def.min || max !== def.max) { out.min = min; out.max = max; }
+    if (step !== def.step) out.step = step;
+    const pin = $('#op-pin').value.trim().slice(0, 160);
+    if (pin) out.pin = pin;
+    if (gkRaw) { out.goalKg = Math.round(gk * 100) / 100; out.goalReps = gr; }
+    if (Object.keys(out).length) state.settings.exPrefs[id] = out; else delete state.settings.exPrefs[id];
+    afterPrefs('Opțiunile pentru ' + esc(shortName(info.name)) + ' au fost salvate.');
+  }
+  const backBtn = (uid) => (draftEx(uid) ? `<button type="button" class="btn btn-ghost" data-action="opt-back" data-uid="${esc(uid)}">${icon('left', 15)} Înapoi</button>` : '');
+
+  /* ---------- Înlocuire cu o alternativă ---------- */
+  function openSwap(uid) {
+    const w = draftEx(uid);
+    if (!w) return;
+    const inDraft = new Set(state.draft.exercises.map((e) => e.exId));
+    const alts = K.alternatives(w.exId, allExercises(), state.workouts, 12).filter((a) => !inDraft.has(a.e.id)).slice(0, 8);
+    openModal({
+      title: 'Înlocuiește: ' + esc(shortName(exInfo(w.exId).name)),
+      body: `<p class="text-sm muted mb-3">Alternative pentru ${esc(groupOf(w.exId).label.toLowerCase())}, întâi cele care lucrează și aceiași mușchi secundari. Se schimbă doar antrenamentul de azi.</p>
+        <div class="picker-grid">${alts.map((a) => `<button type="button" class="picker-item" data-action="swap-pick" data-uid="${esc(uid)}" data-id="${esc(a.e.id)}"><span>${esc(a.e.name)}</span><small>${esc(a.e.muscle || groupOf(a.e.id).label)}${a.used ? ' · făcut de ' + U.plural(a.used, 'dată', 'ori') : ''}</small></button>`).join('') || '<p class="muted text-sm">Nu am alternative pentru grupa asta.</p>'}</div>`,
+      footer: `${backBtn(uid)}<button type="button" class="btn" data-action="swap-all" data-uid="${esc(uid)}">${icon('search', 15)} Caută în tot catalogul</button>`,
+    });
+  }
+
+  /* ---------- Trepte de încălzire ---------- */
+  let warmList = [];
+  let warmUid = null;
+  function openWarmup(uid) {
+    const w = draftEx(uid);
+    if (!w) return;
+    warmUid = uid;
+    const t = getTarget(w); const ref = getRef(w);
+    const first = w.sets.find((x) => isNum(x.kg) && x.kg > 0) || (t && t.sets.find((x) => x && x.kg > 0)) || (ref && ref.wex.sets.find((x) => x.kg > 0));
+    openModal({
+      title: 'Trepte de încălzire', size: 'sm',
+      body: `<label class="field"><span class="field-label">Greutatea primei serii de lucru (kg)</span><input class="input" id="warm-kg" inputmode="decimal" maxlength="7" value="${first ? fmtInput(first.kg) : ''}" placeholder="Ex: 80" autocomplete="off"></label>
+        <div id="warm-out" class="mt-3"></div>
+        <p class="field-hint mt-3">Schema 40% × 5, 60% × 5, 80% × 3, rotunjită în jos la pasul exercițiului${D.equipOf(exInfo(w.exId)) === 'bara' ? ' și niciodată sub greutatea barei' : ''}. E un punct de pornire: la izolări ajunge adesea o singură treaptă.</p>`,
+      footer: `${backBtn(uid)}<button type="button" class="btn btn-primary" id="warm-apply" data-action="warm-apply" data-uid="${esc(uid)}">Pune în tabel</button>`,
+    });
+    renderWarmup();
+  }
+  function renderWarmup() {
+    const w = draftEx(warmUid);
+    const out = $('#warm-out');
+    if (!w || !out) return;
+    const kg = U.parseNum($('#warm-kg').value);
+    const isBar = D.equipOf(exInfo(w.exId)) === 'bara';
+    warmList = kg > 0 && kg <= 1000 ? K.warmupSteps(kg, { step: prefsOf(w.exId).step, bar: isBar ? state.settings.bar : 0 }) : [];
+    out.innerHTML = warmList.length
+      ? `<div class="warm-steps">${warmList.map((x, i) => `<div class="warm-step"><span class="muted">${i + 1}</span><b class="num-font">${num(x.kg, 2)} kg × ${x.reps}</b><small>${x.pct}%</small></div>`).join('')}<div class="warm-step is-work"><span class="muted">${icon('dumbbell', 14)}</span><b class="num-font">${num(kg, 2)} kg</b><small>prima serie de lucru</small></div></div>`
+      : `<p class="muted text-sm">${kg > 0 ? 'Greutatea e prea mică pentru trepte: încălzește-te cu câteva repetări ușoare.' : 'Scrie greutatea de lucru.'}</p>`;
+    $('#warm-apply').disabled = !warmList.length;
+  }
+
+  /* ---------- Discuri pe bară ---------- */
+  let platesBar = 20; let platesKeep = false;   // la aparate pornim „fără bară” și nu schimbăm bara ținută minte
+  function openPlates(uid) {
+    const w = draftEx(uid);
+    platesKeep = !w || D.equipOf(exInfo(w.exId)) === 'bara';
+    platesBar = platesKeep ? state.settings.bar : 0;
+    const t = w && getTarget(w); const ref = w && getRef(w);
+    const s1 = w && (w.sets.find((x) => !x.done && x.kg > 0) || w.sets.find((x) => x.kg > 0) || (t && t.sets.find((x) => x && x.kg > 0)) || (ref && ref.wex.sets.find((x) => x.kg > 0)));
+    openModal({
+      title: 'Discuri pe bară', size: 'sm',
+      body: `<div class="grid grid-cols-2 gap-3">
+          <label class="field"><span class="field-label">Greutatea totală (kg)</span><input class="input" id="plates-kg" inputmode="decimal" maxlength="7" value="${s1 ? fmtInput(s1.kg) : ''}" placeholder="Ex: 82,5" autocomplete="off"></label>
+          <label class="field"><span class="field-label">Bara</span><select class="select" id="plates-bar">${D.BARS.map((b) => `<option value="${b.kg}" ${b.kg === platesBar ? 'selected' : ''}>${b.label}</option>`).join('')}</select></label>
+        </div>
+        <div id="plates-out" class="mt-4"></div>
+        <div class="field mt-4"><span class="field-label">Discurile din sala ta (kg)</span>
+          <div class="chip-row">${D.PLATES.map((v) => `<button type="button" class="chip ${state.settings.plates.includes(v) ? 'is-on' : ''}" data-action="plate-toggle" data-v="${v}">${num(v, 2)}</button>`).join('')}</div></div>`,
+      footer: `${backBtn(uid)}<button type="button" class="btn" data-action="modal-close">Închide</button>`,
+    });
+    renderPlates();
+  }
+  function renderPlates() {
+    const out = $('#plates-out');
+    if (!out) return;
+    const kg = U.parseNum($('#plates-kg').value);
+    const bar = platesBar;
+    if (!(kg > 0 && kg <= 1000)) { out.innerHTML = '<p class="muted text-sm">Scrie greutatea totală, cu tot cu bară.</p>'; return; }
+    const r = K.plates(kg, bar, state.settings.plates);
+    if (!r) { out.innerHTML = `<p class="muted text-sm">${num(kg, 2)} kg e sub greutatea barei (${num(bar)} kg).</p>`; return; }
+    const count = new Map();
+    r.perSide.forEach((p) => count.set(p, (count.get(p) || 0) + 1));
+    out.innerHTML = `<div class="barbell" role="img" aria-label="Pe o parte: ${r.perSide.map((p) => num(p, 2)).join(' + ') || 'niciun disc'}"><i class="bb-bar"></i>${r.perSide.map((p) => `<span class="bb-plate" style="--h:${Math.round(34 + Math.sqrt(p / 25) * 46)}px">${num(p, 2)}</span>`).join('')}<i class="bb-end"></i></div>
+      <p class="text-center mt-2">${r.perSide.length ? 'Pe fiecare parte: <b>' + Array.from(count).map(([p, n]) => (n > 1 ? n + ' × ' : '') + num(p, 2)).join(' + ') + ' kg</b>' : '<b>Doar bara</b>, fără discuri'}</p>
+      ${r.exact ? '' : `<p class="text-center text-sm t-same">Cu discurile alese ajungi la ${num(r.loaded, 2)} kg (lipsesc ${num(r.missing, 2)} kg).</p>`}`;
+  }
+
+  /* ---------- Recorduri, 1RM estimat, obiectiv ---------- */
+  function openRecords(exId, uid) {
+    const id = exIdOf(uid, exId);
+    const info = exInfo(id);
+    const w = draftEx(uid);
+    const gyms = St.gymsFor(state.workouts, id);
+    const gym = w && gyms.includes(w.gym) ? w.gym : gyms.length > 1 ? St.lastGymFor(state.workouts, id) : null;
+    const r = K.records(state.workouts, id, gym);
+    const p = prefsOf(id);
+    const row = (l, v, d) => (v ? `<div class="stat-box"><div class="v">${v}</div><div class="l">${l}${d ? ' · ' + fmtDate(d) : ''}</div></div>` : '');
+    const goal = p.goalReps ? K.goalProgress(state.workouts, id, p.goalKg, p.goalReps) : null;
+    openModal({
+      title: 'Recorduri: ' + esc(shortName(info.name)),
+      body: r.sessions ? `${gym && gyms.length > 1 ? `<p class="text-sm muted mb-3">Doar din sala <b>${esc(gym)}</b> — în alte săli greutățile pot diferi.</p>` : ''}
+        <div class="grid grid-cols-2 gap-2">
+          ${row('cea mai grea serie', r.kg ? (r.kg.kg > 0 ? U.pair(r.kg.kg, r.kg.reps) : r.kg.reps + (info.timed ? ' s' : ' rep.')) : '', r.kg && r.kg.date)}
+          ${row('1RM estimat', r.e1rm ? num(r.e1rm.value) + ' kg' : '', r.e1rm && r.e1rm.date)}
+          ${row('cel mai mare volum pe serie', r.setVol ? num(Math.round(r.setVol.value)) + ' kg' : '', r.setVol && r.setVol.date)}
+          ${row('cel mai mare volum pe ședință', r.sessionVol ? num(Math.round(r.sessionVol.value)) + ' kg' : '', r.sessionVol && r.sessionVol.date)}
+        </div>
+        ${goal ? goalBarHTML(id, p, goal) : ''}
+        <div class="grid sm:grid-cols-2 gap-4 mt-4">
+          ${r.repRecords.length && r.kg.kg > 0 ? `<div><div class="eyebrow mb-2">Record pe număr de repetări</div><table class="mini-table"><tbody>${r.repRecords.map((x) => `<tr><td>${x.reps} rep.</td><td><b>${num(x.kg, 2)} kg</b></td><td class="muted">${fmtDate(x.date)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+          ${r.e1rm ? `<div><div class="eyebrow mb-2">Cât ai putea ridica (estimare)</div><table class="mini-table"><tbody>${K.repMaxTable(r.e1rm.value).filter((x) => [1, 2, 3, 5, 6, 8, 10, 12].includes(x.reps)).map((x) => `<tr><td>${x.reps} rep.</td><td><b>${num(x.kg)} kg</b></td><td class="muted">${x.pct}%</td></tr>`).join('')}</tbody></table></div>` : ''}
+        </div>
+        ${r.e1rm ? '<p class="field-hint mt-3">1RM = greutatea maximă pentru o repetare, estimată cu formula Epley din serii de cel mult 12 repetări. E orientativă: nu o testa singur, fără asistență.</p>' : ''}`
+        : `<p class="muted">Încă nu ai serii de lucru salvate la acest exercițiu.</p>`,
+      footer: `${backBtn(uid)}<button type="button" class="btn" data-action="modal-close">Închide</button>`,
+    });
+  }
+  function goalBarHTML(id, p, g) {
+    return `<div class="goal-row"><div class="flex flex-wrap items-center justify-between gap-2"><span class="font-semibold text-sm">${icon('flag', 14)} Obiectiv: ${num(p.goalKg, 2)} kg × ${p.goalReps}</span><span class="text-sm ${g.done ? 't-up font-bold' : 'muted'}">${g.done ? 'atins pe ' + fmtDate(g.done.date) : g.pct + '%'}</span></div>
+      <div class="goal-bar"><span style="width:${g.pct}%"></span></div>${g.best && !g.done ? `<small class="muted">cel mai aproape: ${U.pair(g.best.kg, g.best.reps)} (${fmtDate(g.best.date)})</small>` : ''}</div>`;
+  }
+
+  /* ---------- Cronometru pentru serii pe timp (plank): 3 s de pregătire, apoi numără în sus ---------- */
+  const Hold = {
+    iv: null, uid: null, key: 0, t0: 0, phase: 'idle',
+    open(uid, key) {
+      this.uid = uid; this.key = key; this.phase = 'idle';
+      openModal({
+        title: 'Seria ' + (key + 1) + ' · ' + esc(shortName(exInfo(draftEx(uid).exId).name)), size: 'sm',
+        body: '<div class="hold-time num-font" id="hold-time" role="timer">0</div><p class="text-center muted text-sm" id="hold-hint">Apasă Pornește: ai 3 secunde să te așezi.</p>',
+        footer: '<button type="button" class="btn btn-primary btn-lg w-full justify-center" id="hold-btn" data-action="hold-toggle">Pornește</button>',
+      });
+    },
+    toggle() {
+      if (this.phase === 'idle') {
+        ensureAudio(); this.phase = 'run'; this.t0 = Date.now() + 3000;
+        $('#hold-btn').textContent = 'Stop și salvează';
+        this.iv = setInterval(() => this.tick(), 100); this.tick(); return;
+      }
+      const sec = Math.floor((Date.now() - this.t0) / 1000);
+      const w = draftEx(this.uid);
+      this.stop(); closeModal();
+      if (!w || !w.sets[this.key] || sec < 1) return;
+      const set = w.sets[this.key];
+      set.reps = Math.min(sec, 999); if (!isNum(set.kg)) set.kg = 0;
+      const i = state.draft.exercises.indexOf(w);
+      set.done = false;
+      rerenderEx(i);
+      const btn = $(`#ex-list [data-ex="${i}"] [data-set="${this.key}"] [data-action="done"]`);
+      if (btn) toggleDone(btn);
+    },
+    tick() {
+      const el = $('#hold-time');
+      if (!el) { this.stop(); return; }                       // fereastra a fost închisă
+      const s = (Date.now() - this.t0) / 1000;
+      if (s >= 0 && el.classList.contains('is-ready')) beep();
+      el.classList.toggle('is-ready', s < 0);
+      el.textContent = s < 0 ? String(Math.ceil(-s)) : Math.floor(s) + ' s';
+      $('#hold-hint').textContent = s < 0 ? 'Pregătește-te…' : 'Ține poziția.';
+    },
+    stop() { clearInterval(this.iv); this.iv = null; this.phase = 'idle'; },
+  };
+
+  /* ---------- Ecranul rămâne aprins în timpul antrenamentului ----------
+   * Screen Wake Lock: dacă browserul nu îl are sau îl refuză (baterie slabă), nu se întâmplă nimic. */
+  const Wake = {
+    lock: null, busy: false,
+    wanted() { return !!(unlocked && state && state.draft && !state.draft.editingId && state.draft.firstDoneAt && state.settings.wakeLock && currentTab === 'log' && document.visibilityState === 'visible'); },
+    async update() {
+      if (!('wakeLock' in navigator) || this.busy) return;
+      const want = this.wanted();
+      if (want === !!this.lock) return;
+      this.busy = true;
+      try {
+        if (want) { this.lock = await navigator.wakeLock.request('screen'); this.lock.addEventListener('release', () => { this.lock = null; }); }
+        else { const l = this.lock; this.lock = null; await l.release(); }
+      } catch (e) { this.lock = null; }
+      this.busy = false;
+    },
+  };
+
+  /* ---------- Banda de sus: săptămâna, ziua următoare, descărcarea ---------- */
+  function coachStripHTML() {
+    if (!state.workouts.length) return '';
+    const today = U.today();
+    const g = K.weekGoal(state.workouts, state.settings.weekGoal, today);
+    const nx = nextTpl;
+    const dl = K.deloadAdvice(state.workouts, state.settings, today);
+    const dots = Array.from({ length: Math.max(g.goal, g.count) }, (_, i) => `<i class="${i < g.count ? 'is-on' : ''}"></i>`).join('');
+    const ago = nx && nx.date ? U.daysBetween(nx.date, today) : null;
+    return `<div class="coach-strip">
+      <div class="cs-item"><span class="cs-ico">${icon('calendar', 17)}</span><div class="min-w-0"><div class="cs-title">Săptămâna asta: ${g.count}/${g.goal} <span class="week-dots" aria-hidden="true">${dots}</span></div>
+        <div class="cs-sub">${g.left ? `încă ${U.plural(g.left, 'antrenament', 'antrenamente')}, mai ${g.daysLeft === 1 ? 'e 1 zi' : 'sunt ' + g.daysLeft + ' zile'}` : 'obiectiv atins'}${g.streak > 1 ? ` · <b class="t-gold">${U.plural(g.streak, 'săptămână', 'săptămâni')} la rând</b>` : ''}</div></div></div>
+      ${nx ? `<div class="cs-item"><span class="cs-ico">${icon('right', 17)}</span><div class="min-w-0"><div class="cs-title">Urmează: ${esc(nx.name)}</div>
+        <div class="cs-sub">${ago === null ? '' : ago === 0 ? 'făcut azi · ' : `făcut acum ${U.plural(ago, 'zi', 'zile')} · `}${nx.tired.length ? `<span class="t-same">încă obosit: ${nx.tired.map((k) => D.GROUPS[k].label.toLowerCase()).join(', ')}</span>` : 'grupele par refăcute'}</div></div></div>` : ''}
+      ${dl.active ? `<div class="cs-item is-deload"><span class="cs-ico">${icon('moon', 17)}</span><div class="min-w-0"><div class="cs-title">Săptămână de descărcare</div><div class="cs-sub">până pe ${fmtDate(dl.until)}: −10% greutate, jumătate din serii · <button type="button" class="link-btn" data-action="deload-stop">Oprește</button></div></div></div>`
+        : dl.suggest ? `<div class="cs-item is-deload"><span class="cs-ico">${icon('moon', 17)}</span><div class="min-w-0"><div class="cs-title">${dl.weeks} săptămâni fără pauză</div><div class="cs-sub">Poate e momentul unei săptămâni mai ușoare. <button type="button" class="link-btn" data-action="deload-start">Începe descărcarea</button></div></div></div>` : ''}
+    </div>`;
   }
 
   /* =====================================================================
@@ -945,6 +1370,8 @@
   /* =====================================================================
    * 3. ISTORIC
    * ===================================================================== */
+  const HIST_PAGE = 40;          // cu sute de antrenamente (ex: după un import CSV) lista întreagă bloca telefonul secunde bune
+  let histLimit = HIST_PAGE;
   function renderHistory() {
     const el = $('#view-history');
     const f = state.ui.historyFilter || 'all';
@@ -956,7 +1383,7 @@
     const list = St.sortedWorkouts(state.workouts).reverse().filter((w) => f === 'all' || w.templateId === f);
     const totalVol = state.workouts.reduce((a, w) => a + St.workoutVolume(w), 0);
     let lastMonth = '';
-    const items = list.map((w) => {
+    const items = list.slice(0, histLimit).map((w) => {
       const m = w.date.slice(0, 7);
       const head = m !== lastMonth ? `<div class="month-head">${U.monthLabel(w.date)}</div>` : '';
       lastMonth = m;
@@ -975,7 +1402,7 @@
         </div>
       </div>
       <div id="cal-wrap" class="mb-2">${calendarHTML()}</div>
-      ${list.length ? `<div class="flex flex-col gap-3">${items}</div>` : `<div class="card empty"><div class="empty-ico">${icon('history', 28)}</div><h3>Niciun antrenament aici încă</h3><p>Salvează primul antrenament din tab-ul Antrenament${f !== 'all' ? ' sau schimbă filtrul' : ''}.</p></div>`}`;
+      ${list.length ? `<div class="flex flex-col gap-3">${items}</div>${list.length > histLimit ? `<button type="button" class="btn w-full mt-4" data-action="history-more">${icon('down', 16)} Arată mai vechi (încă ${list.length - histLimit})</button>` : ''}` : `<div class="card empty"><div class="empty-ico">${icon('history', 28)}</div><h3>Niciun antrenament aici încă</h3><p>Salvează primul antrenament din tab-ul Antrenament${f !== 'all' ? ' sau schimbă filtrul' : ''}.</p></div>`}`;
   }
 
   /* Calendar lunar: zilele cu antrenament colorate după tipul zilei.
@@ -1055,6 +1482,10 @@
       renderHistory();
       card = document.getElementById('hist-' + id);
     }
+    if (!card) {   // ziua e mai veche decât partea afișată a listei
+      const i = St.sortedWorkouts(state.workouts).reverse().findIndex((w) => w.id === id);
+      if (i >= 0) { histLimit = Math.ceil((i + 1) / HIST_PAGE) * HIST_PAGE; renderHistory(); card = document.getElementById('hist-' + id); }
+    }
     if (!card) return;
     card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     card.classList.remove('is-flash');
@@ -1064,12 +1495,12 @@
 
   function histCardHTML(w, prSet) {
     const prCount = prSet ? prSet.size : 0;
-    const exHTML = w.exercises.map((wex) => {
+    const exHTML = w.exercises.map((wex, k) => {
       const t = St.topSet(wex);
       const isPr = prSet && prSet.has(wex.exId);
       const val = t ? U.pair(t.kg, t.reps) : pairOk(wex.warmup) ? 'înc. ' + U.pair(wex.warmup.kg || 0, wex.warmup.reps) : '–';
       const gym = wex.gym !== 'General' ? ` <span class="badge badge-gym" style="height:18px;font-size:10.5px">${esc(wex.gym)}</span>` : '';
-      return `<span class="hist-ex-item ${isPr ? 'is-pr' : ''}">${isPr ? icon('trophy', 13, 't-gold') : ''}${esc(exInfo(wex.exId).name)}${gym} <b>${val}</b></span>`;
+      return `<span class="hist-ex-item ${isPr ? 'is-pr' : ''}">${isPr ? icon('trophy', 13, 't-gold') : ''}${esc(exInfo(wex.exId).name)}${wex.ss ? ` <span class="badge badge-new" style="height:18px;font-size:10.5px">Superset ${ssLabel(w.exercises, k)}</span>` : ''}${gym} <b>${val}</b></span>`;
     }).join('');
     const notes = [...(w.tags || []), w.note].filter(Boolean);
     const skipped = (w.skipped || []).filter((id) => !w.exercises.some((e) => e.exId === id));
@@ -1082,6 +1513,7 @@
         <div class="ml-auto flex items-center gap-1">
           <button type="button" class="btn btn-sm btn-ghost" data-action="history-dup" data-id="${esc(w.id)}" title="Pornește un antrenament nou cu aceleași exerciții">${icon('copy', 15)}<span class="hidden sm:inline">Repetă</span></button>
           <button type="button" class="btn btn-sm btn-ghost" data-action="history-edit" data-id="${esc(w.id)}" title="Editează valorile">${icon('edit', 15)}<span class="hidden sm:inline">Editează</span></button>
+          <button type="button" class="icon-btn" data-action="share-workout" data-id="${esc(w.id)}" title="Imagine de distribuit" aria-label="Imagine de distribuit">${icon('share', 16)}</button>
           <button type="button" class="icon-btn danger" data-action="history-delete" data-id="${esc(w.id)}" title="Șterge antrenamentul" aria-label="Șterge antrenamentul">${icon('trash', 16)}</button>
         </div>
       </div>
@@ -1128,7 +1560,7 @@
       const ok = await confirmModal({ title: 'Înlocuiești antrenamentul început?', message: 'Valorile nesalvate din tabel se vor pierde.', confirmText: 'Da, continuă', danger: true });
       if (!ok) return;
     }
-    const items = w.exercises.map((e) => ({ exId: e.exId, gym: e.gym }));
+    const items = w.exercises.map((e) => ({ exId: e.exId, gym: e.gym, ss: e.ss }));
     (w.skipped || []).forEach((id) => { if (!items.some((it) => it.exId === id)) items.push({ exId: id, gym: null }); });
     createDraft({ templateId: w.templateId, title: tplName(w), items });
   }
@@ -1192,6 +1624,11 @@
       </div>
 
       <div class="grid lg:grid-cols-3 gap-4 mt-4 items-start">
+        <div class="card lg:col-span-2" id="muscle-card"></div>
+        <div class="card" id="goals-card"></div>
+      </div>
+
+      <div class="grid lg:grid-cols-3 gap-4 mt-4 items-start">
         <div class="card" id="donut-card"></div>
         <div class="card" id="weekly-card"></div>
         <div class="card" id="pr-card">${prCardInner(k.prs)}</div>
@@ -1199,8 +1636,70 @@
 
     renderProgressChartCard();
     renderCompareCard();
+    renderMuscleCard();
+    renderGoalsCard();
     renderDonutCard();
     renderWeeklyCard();
+  }
+
+  /* ---------- Harta mușchilor: refacere estimată / volum săptămânal ----------
+   * Culorile (portocaliu / albastru / verde) se disting și cu daltonism; starea e scrisă și în listă. */
+  const MS = { warn: '#f59e0b', mid: '#5b6ee8', ok: '#34d399', none: '#2a3654' };
+  let volWeek = null;            // lunea săptămânii afișate la volum
+  function renderMuscleCard() {
+    const card = $('#muscle-card');
+    if (!card) return;
+    const view = state.ui.muscleView === 'volume' ? 'volume' : 'recovery';
+    const fills = {};
+    let head; let rows; let foot;
+    if (view === 'recovery') {
+      const rec = K.recovery(state.workouts, exInfo, Date.now());
+      const st = (r) => (r.pct >= 90 ? ['ok', 'refăcut'] : r.pct >= 60 ? ['mid', 'parțial'] : ['warn', 'obosit']);
+      rec.forEach((r) => { const [k, l] = st(r); fills[r.group] = { color: MS[k], label: `${D.GROUPS[r.group].label}: ${l}, ${r.pct}%` }; });
+      const busy = rec.filter((r) => r.pct < 90).sort((a, b) => a.pct - b.pct);
+      const rest = rec.filter((r) => r.pct >= 90);
+      head = busy.length ? `${U.plural(busy.length, 'grupă încă se reface', 'grupe încă se refac')}` : 'Toate grupele par refăcute';
+      rows = busy.map((r) => { const [k, l] = st(r); return `<div class="ms-row" title="${esc(fills[r.group].label)}"><span class="ms-name"><i style="background:${MS[k]}"></i>${D.GROUPS[r.group].label}</span><span class="ms-bar"><span style="width:${Math.max(3, r.pct)}%;background:${MS[k]}"></span></span><span class="ms-val"><b>${r.pct}%</b> <small>${l} · ~${r.hoursLeft} h</small></span></div>`; }).join('')
+        + (rest.length ? `<p class="ms-rest"><i style="background:${MS.ok}"></i><span><b>Refăcute:</b> ${rest.map((r) => D.GROUPS[r.group].label.toLowerCase()).join(', ')}</span></p>` : '');
+      foot = 'Estimare: 24 h + 4 h de fiecare serie (cele indirecte la jumătate), +25% dacă seriile au fost aproape de eșec, cel mult 96 h. Somnul și alimentația nu intră în calcul, așa că ascultă-ți corpul.';
+    } else {
+      const today = U.today();
+      const cur = K.weekStart(today);
+      if (!volWeek) {
+        const last = St.sortedWorkouts(state.workouts).pop();
+        volWeek = state.workouts.some((w) => w.date >= cur) || !last ? cur : K.weekStart(last.date);
+      }
+      const to = U.addDays(volWeek, 6);
+      const v = K.volumeByGroup(state.workouts, exInfo, volWeek, to);
+      const { volMin: lo, volMax: hi } = state.settings;
+      const top = Math.max(hi * 1.25, ...v.items.map((x) => x.total));
+      const LBL = { none: ['none', 'nelucrat'], low: ['mid', 'sub interval'], ok: ['ok', 'în interval'], high: ['warn', 'peste interval'] };
+      v.items.forEach((x) => { const [k, l] = LBL[K.volumeZone(x.total, lo, hi)]; fills[x.group] = { color: MS[k], label: `${D.GROUPS[x.group].label}: ${num(x.total)} serii (${x.direct} directe, ${x.indirect} indirecte), ${l}` }; });
+      head = `${U.plural(v.sets, 'serie de lucru', 'serii de lucru')} · reper ${lo}–${hi} serii pe grupă`;
+      rows = `<div class="week-nav"><button type="button" class="icon-btn" data-action="vol-week" data-dir="-1" aria-label="Săptămâna anterioară">${icon('left', 16)}</button><b>${fmtDate(volWeek)} – ${fmtDate(to)}${volWeek === cur ? ' · săptămâna asta' : ''}</b><button type="button" class="icon-btn" data-action="vol-week" data-dir="1" ${volWeek >= cur ? 'disabled' : ''} aria-label="Săptămâna următoare">${icon('right', 16)}</button></div>`
+        + v.items.map((x) => { const [k, l] = LBL[K.volumeZone(x.total, lo, hi)]; return `<div class="ms-row ${x.total ? '' : 'is-zero'}" title="${esc(fills[x.group].label)}"><span class="ms-name"><i style="background:${MS[k]}"></i>${D.GROUPS[x.group].label}</span><span class="ms-bar has-band" style="--a:${((lo / top) * 100).toFixed(1)}%;--b:${((hi / top) * 100).toFixed(1)}%"><span style="width:${((x.total / top) * 100).toFixed(1)}%;background:${MS[k]}"></span></span><span class="ms-val"><b>${num(x.total)}</b> <small>${l}</small></span></div>`; }).join('');
+      foot = `Seria contează 1 pentru grupa principală și 0,5 pentru grupele care ajută (ex: tricepsul la împins). Zona marcată pe bare = reperul tău; valorile ${lo === 12 && hi === 20 ? '12–20 vin dintr-o sinteză de studii pe bărbați tineri antrenați și sunt orientative' : 'le-ai ales tu'}. <button type="button" class="link-btn" data-action="go" data-tab="settings" data-focus="coach-card">Schimbă reperul</button>`;
+    }
+    card.innerHTML = `
+      <div class="card-head">
+        <div><h2 class="card-title">${icon('body', 18)} Harta mușchilor</h2><p class="card-sub">${head}</p></div>
+        <div class="seg" role="group" aria-label="Ce arată harta">
+          ${[['recovery', 'Refacere'], ['volume', 'Volum / săpt.']].map(([v, l]) => `<button type="button" class="${v === view ? 'is-on' : ''}" aria-pressed="${v === view}" data-action="muscle-view" data-v="${v}">${l}</button>`).join('')}
+        </div>
+      </div>
+      <div class="muscle-grid">${V.bodyMap(fills, view === 'recovery' ? 'Harta refacerii musculare' : 'Harta volumului săptămânal')}<div class="ms-list">${rows}</div></div>
+      <p class="field-hint mt-3">${foot}</p>`;
+  }
+
+  /* ---------- Obiectivele pe exerciții ---------- */
+  function renderGoalsCard() {
+    const card = $('#goals-card');
+    if (!card) return;
+    const ids = Object.keys(state.settings.exPrefs).filter((id) => state.settings.exPrefs[id].goalReps);
+    card.innerHTML = `
+      <div class="card-head"><div><h2 class="card-title">${icon('flag', 18)} Obiective</h2><p class="card-sub">Greutate × repetări la care vrei să ajungi</p></div></div>
+      ${ids.map((id) => { const p = prefsOf(id); return `<button type="button" class="goal-item" data-action="opt-open" data-id="${esc(id)}"><span class="font-bold text-sm">${esc(shortName(exInfo(id).name))}</span>${goalBarHTML(id, p, K.goalProgress(state.workouts, id, p.goalKg, p.goalReps))}</button>`; }).join('')
+        || '<p class="muted text-sm">Nu ai încă obiective. Alege un exercițiu în graficul de sus și apasă „Obiectiv”, sau butonul ⋯ din tabelul de antrenament.</p>'}`;
   }
 
   function renderProgressChartCard() {
@@ -1221,10 +1720,12 @@
     if (gymSel !== 'all' && !gyms.includes(gymSel)) gymSel = 'all';
     state.ui.progressGym = gymSel;
     // Filtrul de perioadă se numără de azi; "Tot" = tot istoricul (implicit).
+    const metric = ['e1rm', 'vol'].includes(state.ui.progressMetric) ? state.ui.progressMetric : 'kg';
     const allSeries = St.progressSeries(ws, sel, gymSel);
     const since = progressRange === 'all' ? null : U.addDays(U.today(), -progressRange);
     const series = since ? allSeries.filter((p) => p.date >= since) : allSeries;
     const sum = series.length ? St.progressSummary(series) : null;
+    const points = metric === 'kg' ? [] : series.map((p) => ({ date: p.date, value: metric === 'e1rm' ? p.e1rm : Math.round(p.volume), gym: p.gym })).filter((p) => p.value > 0);
     const name = exInfo(sel).name;
     const verdictTxt = sum ? { up: '▲ Progres', same: '= Stabil', down: '▼ În scădere', new: '★ Început' }[sum.verdict] : '';
     const rangeLabel = { 30: 'ultimele 30 de zile', 90: 'ultimele 3 luni' }[progressRange];
@@ -1244,7 +1745,7 @@
       <div class="card-head">
         <div>
           <h2 class="card-title">${icon('chart', 18)} Evoluție pe exercițiu</h2>
-          <p class="card-sub">Linia = cea mai grea serie (kg) · Barele = repetări totale · <span class="t-gold">◆</span> = record personal</p>
+          <p class="card-sub">${{ kg: 'Linia = cea mai grea serie (kg) · Barele = repetări totale · <span class="t-gold">◆</span> = record personal', e1rm: '1RM estimat = greutatea pe care ai putea-o ridica o singură dată (orientativ)', vol: 'Volum = kg × repetări, adunate pe toate seriile de lucru' }[metric]}</p>
         </div>
         <select class="select w-full sm:w-auto sm:min-w-[270px]" data-role="progress-ex" aria-label="Alege exercițiul">${options}</select>
       </div>
@@ -1252,10 +1753,13 @@
         <div class="seg" role="group" aria-label="Perioada graficului">
           ${[[30, '30 de zile'], [90, '3 luni'], ['all', 'Tot']].map(([v, l]) => `<button type="button" class="${v === progressRange ? 'is-on' : ''}" data-action="progress-range" data-v="${v}">${l}</button>`).join('')}
         </div>
+        <div class="seg" role="group" aria-label="Ce arată graficul">
+          ${[['kg', 'Greutate'], ['e1rm', '1RM est.'], ['vol', 'Volum']].map(([v, l]) => `<button type="button" class="${v === metric ? 'is-on' : ''}" aria-pressed="${v === metric}" data-action="progress-metric" data-v="${v}">${l}</button>`).join('')}
+        </div>
         ${gyms.length > 1 ? `<span class="badge badge-same">${icon('warn', 13)} Făcut în săli diferite</span>
         <div class="chip-row">${['all', ...gyms].map((g) => `<button type="button" class="chip ${g === gymSel ? 'is-on' : ''}" data-action="progress-gym" data-v="${esc(g)}">${g === 'all' ? 'Toate sălile' : esc(g)}</button>`).join('')}</div>` : ''}
       </div>
-      ${sum ? `<div class="chart-box h-[290px] lg:h-[310px]"><canvas id="chart-progress" role="img" aria-label="Grafic: evoluția la ${esc(name)}"></canvas></div>
+      ${sum ? `${metric !== 'kg' && !points.length ? `<div class="chart-fallback">${metric === 'e1rm' ? '1RM se estimează doar din serii cu greutate și cel mult 12 repetări — aici nu ai încă.' : 'Volumul are nevoie de greutate: la exercițiile la liber urmărește repetările.'}</div>` : `<div class="chart-box h-[290px] lg:h-[310px]"><canvas id="chart-progress" role="img" aria-label="Grafic: evoluția la ${esc(name)}"></canvas></div>`}
       <div class="summary">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="font-bold">${esc(name)} — pe scurt${rangeLabel ? ` <span class="muted font-normal">(${rangeLabel})</span>` : ''}</span>
@@ -1271,7 +1775,9 @@
       <div class="pr-hist">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
           <span class="font-bold">${icon('trophy', 16, 't-gold')} Recorduri la ${esc(name)}</span>
-          <span class="badge badge-pr">${U.plural(prCount, 'record', 'recorduri')}</span>
+          <span class="flex flex-wrap items-center gap-2"><span class="badge badge-pr">${U.plural(prCount, 'record', 'recorduri')}</span>
+            <button type="button" class="btn btn-sm" data-action="records-open" data-id="${esc(sel)}">${icon('trophy', 14)} 1RM și recorduri</button>
+            <button type="button" class="btn btn-sm" data-action="opt-open" data-id="${esc(sel)}">${icon('flag', 14)} Obiectiv</button></span>
         </div>
         <div class="pr-hist-list">${prs.map((p) => {
           const what = p.type === 'base' ? '<span class="badge">reper inițial</span>'
@@ -1281,7 +1787,8 @@
           return `<div class="pr-hist-row ${p.type === 'base' ? 'is-base' : ''}"><span class="pr-hist-date">${U.fmtDateYear(p.date)}</span><b class="num-font">${num(p.kg)} kg × ${p.reps}</b>${what}${gymTag}</div>`;
         }).join('')}</div>
       </div>`;
-    if (sum) C.renderProgress($('#chart-progress'), series);
+    if (sum && metric === 'kg') C.renderProgress($('#chart-progress'), series);
+    else if (points.length) C.renderMetric($('#chart-progress'), points, metric);
   }
 
   function cmpBadges(r) {
@@ -1402,6 +1909,8 @@
     if (!card) return;
     const weeks = St.weeklyCounts(state.workouts, 10);
     const active = weeks.filter((w) => w.count > 0).length;
+    const goal = state.settings.weekGoal;
+    const wg = K.weekGoal(state.workouts, goal, U.today());
     card.innerHTML = `
       <div class="card-head">
         <div>
@@ -1410,8 +1919,8 @@
         </div>
       </div>
       <div class="chart-box h-[176px]"><canvas id="chart-weekly" role="img" aria-label="Antrenamente pe săptămână"></canvas></div>
-      <div class="info-box">Ai fost la sală în <b>${active} din 10</b> săptămâni. Pentru progres constant, ținta e <b>2–4 antrenamente</b> pe săptămână — barele verzi arată săptămânile în care ai atins-o.</div>`;
-    C.renderWeekly($('#chart-weekly'), weeks);
+      <div class="info-box">Ai fost la sală în <b>${active} din 10</b> săptămâni. Obiectivul tău e <b>${U.plural(goal, 'antrenament', 'antrenamente')}</b> pe săptămână — barele verzi arată săptămânile în care l-ai atins.${wg.best > 1 ? ` Cea mai lungă serie: <b>${U.plural(wg.best, 'săptămână', 'săptămâni')} la rând</b>.` : ''} <button type="button" class="link-btn" data-action="go" data-tab="settings" data-focus="coach-card">Schimbă obiectivul</button></div>`;
+    C.renderWeekly($('#chart-weekly'), weeks, goal);
   }
 
   function prCardInner(prs) {
@@ -1704,6 +2213,8 @@
           </div>
           <div class="set-row"><div><div class="set-row-title">Export JSON</div><div class="set-row-sub">Descarcă un fișier de backup cu tot istoricul.</div></div><button type="button" class="btn btn-sm" data-action="export">${icon('download', 15)} Export</button></div>
           <div class="set-row"><div><div class="set-row-title">Import JSON</div><div class="set-row-sub">Încarcă un backup (înlocuiește datele actuale).</div></div><button type="button" class="btn btn-sm" data-action="import">${icon('upload', 15)} Import</button></div>
+          <div class="set-row"><div><div class="set-row-title">Export CSV</div><div class="set-row-sub">Un rând pe serie: pentru Excel, sau cu coloanele aplicației Strong, ca să muți istoricul în altă parte.</div></div><div class="flex gap-2"><button type="button" class="btn btn-sm" data-action="export-csv" data-v="excel">${icon('download', 15)} Excel</button><button type="button" class="btn btn-sm" data-action="export-csv" data-v="strong">Strong</button></div></div>
+          <div class="set-row"><div><div class="set-row-title">Import CSV din altă aplicație</div><div class="set-row-sub">Adaugă antrenamentele la cele existente, fără să șteargă nimic. Vezi întâi ce s-a recunoscut.</div></div><div class="flex gap-2">${lastImport ? `<button type="button" class="btn btn-sm btn-danger" data-action="csv-undo">Anulează importul</button>` : ''}<button type="button" class="btn btn-sm" data-action="import-csv">${icon('upload', 15)} Import CSV</button></div></div>
           <div class="set-row"><div><div class="set-row-title">Resetează / Încarcă date reale</div><div class="set-row-sub">Readuce cele ${D.REAL_HISTORY_COUNT} sesiuni reale (22 Sept – 20 Nov) și profilul demo.</div></div><button type="button" class="btn btn-sm btn-success" data-action="reset-demo">${icon('reset', 15)} Încarcă</button></div>
           <div class="set-row"><div><div class="set-row-title">Șterge tot</div><div class="set-row-sub">Pornești de la zero. Șabloanele rămân.</div></div><button type="button" class="btn btn-sm btn-danger" data-action="clear-all">${icon('trash', 15)} Șterge tot</button></div>
         </div>
@@ -1717,6 +2228,8 @@
           <div class="set-row"><div><div class="set-row-title">Alertă sonoră la final</div><div class="set-row-sub">Trei bipuri scurte, discrete (+ vibrație pe telefon).</div></div>
             <div class="flex items-center gap-2"><button type="button" class="btn btn-sm btn-ghost" data-action="test-sound">Testează</button><label class="switch"><input type="checkbox" data-setting="sound" ${state.settings.sound ? 'checked' : ''} aria-label="Alertă sonoră"><span></span></label></div></div>
         </div>
+
+        ${coachCardHTML()}
 
         <div class="card" id="templates-card">
           <div class="card-head"><div><h2 class="card-title">${icon('dumbbell', 18)} Șabloane de antrenament</h2><p class="card-sub">Zilele afișate în pagina Antrenament</p></div>
@@ -1740,6 +2253,24 @@
         </div>
       </div>
       <p class="text-center text-xs muted mt-8">GymLog Pro v${APP_VERSION} · HTML5 + Tailwind CSS + Chart.js + Vanilla JavaScript · Proiect TPI — „Claude AI and web development”</p>`;
+  }
+
+  function coachCardHTML() {
+    const s = state.settings;
+    const sw = (k, title, sub) => `<div class="set-row"><div><div class="set-row-title">${title}</div><div class="set-row-sub">${sub}</div></div><label class="switch"><input type="checkbox" data-setting="${k}" ${s[k] ? 'checked' : ''} aria-label="${title}"><span></span></label></div>`;
+    const dl = K.deloadAdvice(state.workouts, s, U.today());
+    return `<div class="card" id="coach-card">
+      <div class="card-head"><div><h2 class="card-title">${icon('target', 18)} Ajutor la antrenament</h2><p class="card-sub">Ținte, efort, volum și descărcare</p></div></div>
+      ${sw('target', 'Ținta de azi', 'Propune kg și repetări la fiecare exercițiu: întâi crești repetările, apoi greutatea.')}
+      ${sw('rir', 'RIR la fiecare serie', 'Câte repetări mai puteai face (0 = eșec). Opțional; ajută ținta și refacerea estimată.')}
+      ${sw('wakeLock', 'Ecranul rămâne aprins', 'Cât ești pe pagina antrenamentului, după prima serie bifată. Consumă ceva mai multă baterie.')}
+      <div class="set-row"><div><div class="set-row-title">Obiectiv săptămânal</div><div class="set-row-sub">Câte zile de antrenament vrei pe săptămână.</div></div>
+        <select class="select select-sm w-auto" data-role="week-goal" aria-label="Antrenamente pe săptămână">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${n === s.weekGoal ? 'selected' : ''}>${n} pe săptămână</option>`).join('')}</select></div>
+      <div class="set-row"><div><div class="set-row-title">Reper de volum pe grupă</div><div class="set-row-sub">Serii pe săptămână, folosit la harta mușchilor.</div></div>
+        <div class="flex items-center gap-2"><input class="input input-sm num-center w-16" data-role="vol-min" inputmode="numeric" maxlength="2" value="${s.volMin}" aria-label="Minim serii pe săptămână"><span class="muted">–</span><input class="input input-sm num-center w-16" data-role="vol-max" inputmode="numeric" maxlength="2" value="${s.volMax}" aria-label="Maxim serii pe săptămână"></div></div>
+      <div class="set-row"><div><div class="set-row-title">Săptămână de descărcare</div><div class="set-row-sub">${dl.active ? 'Activă până pe ' + fmtDate(dl.until) + '.' : `7 zile cu −10% greutate și jumătate din serii. ${dl.weeks ? 'Ai ' + U.plural(dl.weeks, 'săptămână', 'săptămâni') + ' la rând cu cel puțin 2 antrenamente.' : ''}`}</div></div>
+        <button type="button" class="btn btn-sm" data-action="${dl.active ? 'deload-stop' : 'deload-start'}">${icon('moon', 15)} ${dl.active ? 'Oprește' : 'Începe'}</button></div>
+    </div>`;
   }
 
   /* ---------- Exercițiile create de utilizator ---------- */
@@ -1887,12 +2418,13 @@
       <div class="field mt-4"><span class="field-label">Exerciții (${t.items.length})</span>
         <div class="flex flex-col gap-2">${t.items.map((it, i) => `<div class="tpl-ex-row" data-i="${i}">
             <span class="muted text-sm font-bold">${i + 1}</span>
-            <span class="text-sm font-semibold truncate">${esc(exInfo(it.exId).name)}</span>
+            <span class="text-sm font-semibold truncate">${it.ss ? `<span class="ss-chip">${ssLabel(t.items, i)}</span> ` : ''}${esc(exInfo(it.exId).name)}</span>
             <select class="select select-sm" data-tpl="gym" aria-label="Sala pentru ${esc(exInfo(it.exId).name)}">
               <option value="">Sala: automat (ultima folosită)</option>
               ${state.gyms.map((g) => `<option value="${esc(g)}" ${it.gym === g ? 'selected' : ''}>Sala: ${esc(g)}</option>`).join('')}
             </select>
             <span class="flex">
+              <button type="button" class="icon-btn ${it.ss ? 'is-linked' : ''}" data-action="tpl-ex-link" ${i === t.items.length - 1 && !it.ss ? 'disabled' : ''} title="${it.ss ? 'Superset ' + ssLabel(t.items, i) + ' — apasă ca să-l desfaci' : 'Leagă în superset cu următorul'}" aria-label="${it.ss ? 'Desfă supersetul' : 'Superset cu următorul'}">${icon('link', 15)}</button>
               <button type="button" class="icon-btn" data-action="tpl-ex-move" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Mută sus">${icon('up', 15)}</button>
               <button type="button" class="icon-btn" data-action="tpl-ex-move" data-dir="1" ${i === t.items.length - 1 ? 'disabled' : ''} aria-label="Mută jos">${icon('down', 15)}</button>
               <button type="button" class="icon-btn danger" data-action="tpl-ex-remove" aria-label="Elimină">${icon('trash', 15)}</button>
@@ -1949,7 +2481,14 @@
       const d = state && state.draft;
       if (!d) return null;
       const flat = [];
-      d.exercises.forEach((wex, i) => wex.sets.forEach((st, j) => flat.push({ i, j, st, wex })));
+      // Într-un superset seriile alternează: A1 seria 1, A2 seria 1, A1 seria 2…
+      for (let i = 0; i < d.exercises.length;) {
+        const run = ssMembers(d.exercises, i);
+        const rows = Math.max(...run.map((k) => d.exercises[k].sets.length));
+        if (run.length === 1) d.exercises[i].sets.forEach((st, j) => flat.push({ i, j, st, wex: d.exercises[i] }));
+        else for (let j = 0; j < rows; j++) run.forEach((k) => { const st = d.exercises[k].sets[j]; if (st) flat.push({ i: k, j, st, wex: d.exercises[k] }); });
+        i = run[run.length - 1] + 1;
+      }
       let lastDone = -1;
       flat.forEach((f, k) => { if (f.st.done) lastDone = k; });
       let t = flat.slice(lastDone + 1).find((f) => !f.st.done) || flat.find((f) => !f.st.done);
@@ -1992,9 +2531,10 @@
     go() {
       const t = this.target();
       if (!t) return;
-      let el;
-      if (t.kind === 'finish') el = $('#finish-card');
-      else el = $(`#ex-list [data-ex="${t.exIdx}"] [data-set="${t.key}"]`);
+      this.goTo(t.kind === 'finish' ? '#finish-card' : `#ex-list [data-ex="${t.exIdx}"] [data-set="${t.key}"]`);
+    },
+    goTo(sel) {
+      const el = $(sel);
       if (!el) return;
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el.classList.remove('is-target');
@@ -2057,7 +2597,7 @@
     el.setAttribute('role', type === 'error' ? 'alert' : 'status');
     el.innerHTML = icon({ success: 'check', warn: 'warn', error: 'warn' }[type] || 'info', 18) + '<span>' + msg + '</span>';
     root.appendChild(el);
-    while (root.children.length > 3) root.firstChild.remove();
+    while (root.children.length > (isMobile() ? 1 : 3)) root.firstChild.remove();   // pe telefon mesajele ar acoperi câmpurile
     setTimeout(() => { el.classList.add('is-leaving'); setTimeout(() => el.remove(), 300); }, ms);
   }
 
@@ -2097,6 +2637,7 @@
     },
     'add-drop': (el) => {
       const c = ctxFrom(el);
+      if (!c.set.drops) c.set.drops = [];
       c.set.drops.push({ kg: null, reps: null });
       commit();
       rerenderEx(c.exIdx, '[data-set="' + c.key + '"] [data-drop="' + (c.set.drops.length - 1) + '"] [data-field="drop-kg"]');
@@ -2108,6 +2649,86 @@
       rerenderEx(c.exIdx);
     },
     'done': toggleDone,
+    'target-fill': (el) => {
+      const c = ctxFrom(el);
+      const t = c && getTarget(c.wex);
+      if (!t) return;
+      const ref = getRef(c.wex);
+      const n = fillFromRef(c.wex, { warmup: ref ? ref.wex.warmup : null, sets: t.sets });
+      commit();
+      rerenderEx(c.exIdx);
+      toast(n ? 'Am pus ținta în căsuțele goale.' : 'Căsuțele au deja valori — golește-le dacă vrei ținta.', n ? 'success' : 'info');
+    },
+    'target-back': (el) => {
+      const c = ctxFrom(el);
+      const ref = c && getRef(c.wex);
+      if (!ref) return;
+      const n = fillFromRef(c.wex, { warmup: ref.wex.warmup, sets: K.backOff(ref.wex.sets, prefsOf(c.wex.exId).step) });
+      commit();
+      rerenderEx(c.exIdx);
+      toast(n ? 'Am completat valorile de data trecută, cu −10%.' : 'Căsuțele au deja valori.', n ? 'success' : 'info', 4200);
+    },
+    'ex-options': (el) => openExOptions(ctxFrom(el).wex.uid),
+    'opt-back': (el) => openExOptions(el.dataset.uid),
+    'opt-open': (el) => openExOptions('', el.dataset.id),
+    'opt-save': (el) => saveExOptions(el.dataset.uid, el.dataset.id),
+    'opt-reset': (el) => { delete state.settings.exPrefs[exIdOf(el.dataset.uid, el.dataset.id)]; afterPrefs('Am revenit la valorile implicite pentru acest exercițiu.'); },
+    'ss-link': (el) => {
+      const list = state.draft.exercises;
+      const i = list.findIndex((e) => e.uid === el.dataset.uid);
+      const j = i + +el.dataset.dir;
+      if (i < 0 || !list[j]) return;
+      const id = list[i].ss || list[j].ss || newSs();
+      const other = list[j].ss && list[j].ss !== id ? list[j].ss : null;
+      list.forEach((e, k) => { if (k === i || k === j || (other && e.ss === other)) e.ss = id; });
+      fixSupersets(list);
+      commit(); closeModal(); rerenderExList();
+      toast('Superset creat — pauza pornește după ultimul exercițiu.', 'success');
+    },
+    'ss-unlink': (el) => {
+      const list = state.draft.exercises;
+      const w = draftEx(el.dataset.uid);
+      if (!w) return;
+      const i = list.indexOf(w);
+      const after = ssMembers(list, i).filter((k) => k > i);
+      delete w.ss;
+      if (after.length > 1) { const n = newSs(); after.forEach((k) => { list[k].ss = n; }); }
+      fixSupersets(list);
+      commit(); closeModal(); rerenderExList();
+    },
+    'swap-open': (el) => openSwap(el.dataset.uid),
+    'swap-pick': (el) => replaceExercise(el.dataset.uid, el.dataset.id),
+    'swap-all': (el) => openExercisePicker(el.dataset.uid),
+    'warm-open': (el) => openWarmup(el.dataset.uid),
+    'warm-apply': (el) => {
+      const w = draftEx(el.dataset.uid);
+      if (!w || !warmList.length) return;
+      const [first, ...rest] = warmList;
+      w.warmup = { kg: first.kg, reps: first.reps, bw: false, done: false, drops: rest.map((x) => ({ kg: x.kg, reps: x.reps })) };
+      commit(); closeModal(); rerenderEx(state.draft.exercises.indexOf(w));
+      toast('Treptele de încălzire sunt în tabel, la rândul „Încălzire”.', 'success');
+    },
+    'plates-open': (el) => openPlates(el.dataset.uid),
+    'plate-toggle': (el) => {
+      const v = +el.dataset.v;
+      const set = new Set(state.settings.plates);
+      if (set.has(v)) set.delete(v); else set.add(v);
+      if (!set.size) { toast('Lasă cel puțin un tip de disc.', 'warn'); return; }
+      state.settings.plates = Array.from(set).sort((a, b) => b - a);
+      el.classList.toggle('is-on', set.has(v));
+      commit(); renderPlates();
+    },
+    'records-open': (el) => openRecords(el.dataset.id, el.dataset.uid),
+    'hold-open': (el) => { const c = ctxFrom(el); Hold.open(c.wex.uid, c.key); },
+    'hold-toggle': () => Hold.toggle(),
+    'tpl-update': (el) => {
+      const w = state.workouts.find((x) => x.id === el.dataset.id);
+      if (!w) return;
+      updateTemplateFrom(w);
+      if (lastSaved) lastSaved.tplDiff = false;
+      renderLog();
+      toast(`Șablonul „${esc(tplName(w))}” are acum exercițiile de azi.`, 'success');
+    },
     'tag': (el) => {
       const c = ctxFrom(el);
       const t = el.dataset.tag;
@@ -2132,6 +2753,7 @@
         if (!ok) return;
       }
       state.draft.exercises.splice(c.exIdx, 1);
+      fixSupersets(state.draft.exercises);
       commit();
       rerenderExList();
     },
@@ -2185,6 +2807,20 @@
       go('progress');
     },
 
+    'deload-start': async () => {
+      const until = U.addDays(U.today(), 6);
+      const ok = await confirmModal({
+        title: 'Începi o săptămână de descărcare?',
+        message: `Până pe <b>${fmtDate(until)}</b>, ținta fiecărui exercițiu scade: −10% greutate și jumătate din serii. Tehnica e cea folosită de obicei la 4–6 săptămâni de antrenament constant. O poți opri oricând.`,
+        confirmText: 'Începe',
+      });
+      if (!ok) return;
+      state.settings.deloadUntil = until;
+      clearCaches(); commit(); render();
+      toast('Săptămâna de descărcare a început.', 'success');
+    },
+    'deload-stop': () => { state.settings.deloadUntil = U.addDays(U.today(), -1); clearCaches(); commit(); render(); toast('Descărcarea s-a oprit — ținta revine la normal.', 'success'); },
+
     /* --- cronometru --- */
     'timer-preset': (el) => { ensureAudio(); Timer.start(+el.dataset.sec); },
     'timer-toggle': () => { ensureAudio(); Timer.toggle(); },
@@ -2200,13 +2836,20 @@
       calMonth = d.getFullYear() + '-' + pad2(d.getMonth() + 1);
       $('#cal-wrap').innerHTML = calendarHTML();
     },
-    'history-filter': (el) => { state.ui.historyFilter = el.dataset.v; commit(); renderHistory(); },
+    'history-filter': (el) => { state.ui.historyFilter = el.dataset.v; histLimit = HIST_PAGE; commit(); renderHistory(); },
+    'history-more': () => { histLimit += HIST_PAGE; renderHistory(); },
     'history-edit': (el) => editWorkout(el.dataset.id),
     'history-dup': (el) => duplicateWorkout(el.dataset.id),
     'history-delete': (el) => deleteWorkout(el.dataset.id),
 
     /* --- progres --- */
     'progress-range': (el) => { progressRange = el.dataset.v === 'all' ? 'all' : +el.dataset.v; renderProgressChartCard(); },
+    'progress-metric': (el) => { state.ui.progressMetric = el.dataset.v; commit(); renderProgressChartCard(); },
+    'muscle-view': (el) => { state.ui.muscleView = el.dataset.v; commit(); renderMuscleCard(); },
+    'vol-week': (el) => { volWeek = U.addDays(volWeek, 7 * +el.dataset.dir); renderMuscleCard(); },
+    'share-workout': (el) => openShare(el.dataset.id),
+    'share-send': () => shareNow(),
+    'share-save': () => { if (shareFile) downloadBlob(shareFile, shareFile.name); },
     'progress-gym': (el) => { state.ui.progressGym = el.dataset.v; commit(); renderProgressChartCard(); },
     'donut-range': (el) => { state.ui.donutRange = el.dataset.v === 'last' ? 'last' : +el.dataset.v; commit(); renderDonutCard(); },
     'donut-view': (el) => { state.ui.donutView = el.dataset.v === 'zones' ? 'zones' : 'groups'; commit(); renderDonutCard(); },
@@ -2286,6 +2929,27 @@
 
     /* --- setări --- */
     'export': () => { const f = S.exportJSON(state); toast('Backup descărcat: ' + esc(f), 'success'); },
+    'export-csv': (el) => {
+      if (!state.workouts.length) { toast('Nu ai antrenamente de exportat.', 'warn'); return; }
+      const strong = el.dataset.v === 'strong';
+      const text = strong ? K.exportStrongCSV(state.workouts, exInfo, tplName) : K.exportCSV(state.workouts, exInfo, tplName);
+      const name = `gymlog-${strong ? 'strong-' : ''}${U.today()}.csv`;
+      downloadBlob(new Blob([text], { type: 'text/csv;charset=utf-8' }), name);
+      toast('Fișier descărcat: ' + name, 'success');
+    },
+    'import-csv': () => { const inp = $('#csv-file'); inp.value = ''; inp.click(); },
+    'csv-unit': (el) => { csvDraft.unit = el.dataset.v; renderCsvPreview(); },
+    'csv-apply': () => applyCsv(),
+    'csv-undo': async () => {
+      const ids = lastImport;
+      if (!ids) return;
+      const ok = await confirmModal({ title: 'Anulezi importul CSV?', message: `Se scot cele ${U.plural(ids.workouts.length, 'antrenament adăugat', 'antrenamente adăugate')} la ultimul import. Restul rămâne neschimbat.`, confirmText: 'Scoate-le', danger: true });
+      if (!ok) return;
+      state.workouts = state.workouts.filter((w) => !ids.workouts.includes(w.id));
+      state.customExercises = state.customExercises.filter((e) => !ids.exercises.includes(e.id) || exerciseUsage(e.id).used);
+      lastImport = null; clearCaches(); commit(); render();
+      toast('Importul a fost anulat.', 'success');
+    },
     'import': () => { const inp = $('#import-file'); inp.value = ''; inp.click(); },
     'reset-demo': async () => {
       const ok = await confirmModal({
@@ -2379,12 +3043,19 @@
     },
     'tpl-color': (el) => { tplDraft.color = el.dataset.color; renderTplEditor(); },
     'tpl-ex-add': () => { tplDraft.items.push({ exId: $('#tpl-add-select').value, gym: null }); renderTplEditor(); },
-    'tpl-ex-remove': (el) => { tplDraft.items.splice(+el.closest('[data-i]').dataset.i, 1); renderTplEditor(); },
+    'tpl-ex-remove': (el) => { tplDraft.items.splice(+el.closest('[data-i]').dataset.i, 1); fixSupersets(tplDraft.items); renderTplEditor(); },
+    'tpl-ex-link': (el) => {
+      const it = tplDraft.items; const i = +el.closest('[data-i]').dataset.i;
+      if (it[i].ss) { const id = it[i].ss; it.forEach((x) => { if (x.ss === id) delete x.ss; }); }
+      else if (it[i + 1]) { const id = it[i + 1].ss || newSs(); it[i].ss = id; it[i + 1].ss = id; }
+      fixSupersets(it); renderTplEditor();
+    },
     'tpl-ex-move': (el) => {
       const i = +el.closest('[data-i]').dataset.i;
       const j = i + +el.dataset.dir;
       const it = tplDraft.items;
       [it[i], it[j]] = [it[j], it[i]];
+      fixSupersets(it);
       renderTplEditor();
     },
     'tpl-save': () => saveTemplate(),
@@ -2415,12 +3086,15 @@
     const j = i + dir;
     if (j < 0 || j >= arr.length) return;
     [arr[i], arr[j]] = [arr[j], arr[i]];
+    fixSupersets(arr);
     commit();
     rerenderExList();
   }
 
   function afterDataReplace(msg) {
     lastSaved = null;
+    lastImport = null;
+    volWeek = null;
     clearCaches();
     S.saveNow(state);
     setSaveStatus('saved');
@@ -2480,6 +3154,8 @@
     session = newSession;
     state = S.load(isAccount() ? session.uid : 'guest').state;
     lastSaved = null;
+    lastImport = null;
+    volWeek = null;
     calMonth = null;
     measureSel = null;
     clearCaches();
@@ -2977,7 +3653,7 @@
       const c = ctxFrom(t);
       if (!c) return;
       if (field === 'note') { c.wex.note = t.value; commit(); return; }
-      if (field === 'gym' || field === 'bw' || field === 'rest') return; // tratate la "change"
+      if (field === 'gym' || field === 'bw' || field === 'rest' || field === 'rir') return; // tratate la "change"
       const isReps = field === 'reps' || field === 'drop-reps';
       const clean = isReps ? t.value.replace(/[^0-9]/g, '') : t.value.replace(/[^0-9.,]/g, '');
       if (clean !== t.value) t.value = clean;
@@ -2997,6 +3673,8 @@
     }
     if (t.dataset.draft === 'note' && state.draft) { state.draft.note = t.value; commit(); return; }
 
+    if (t.id === 'warm-kg') { renderWarmup(); return; }
+    if (t.id === 'plates-kg') { renderPlates(); return; }
     if (t.id === 'auth-username') { checkUsernameLive(t); return; }
 
     // --- căutare exerciții ---
@@ -3061,6 +3739,14 @@
   function onChange(e) {
     const t = e.target;
     if (t.id === 'import-file') { handleImport(t.files[0]); return; }
+    if (t.id === 'csv-file') { handleCsv(t.files[0]); return; }
+    if (t.dataset.csvGroup) { const ex = csvDraft && csvDraft.res.newExercises.find((x) => x.id === t.dataset.csvGroup); if (ex) { csvDraft.groups[ex.id] = t.value; updateCsvButton(); } return; }
+    if (t.dataset.role === 'week-goal') { state.settings.weekGoal = +t.value; commit(); toast(`Obiectiv: ${t.value} pe săptămână.`, 'success'); return; }
+    if (t.dataset.role === 'vol-min' || t.dataset.role === 'vol-max') {
+      const lo = U.parseNum($('[data-role="vol-min"]').value); const hi = U.parseNum($('[data-role="vol-max"]').value);
+      if (!(Number.isInteger(lo) && Number.isInteger(hi) && lo >= 1 && hi <= 60 && lo < hi && lo <= 40)) { toast('Reperul trebuie să fie de forma 12–20 (minimul mai mic decât maximul).', 'warn'); return; }
+      state.settings.volMin = lo; state.settings.volMax = hi; commit(); toast(`Reper: ${lo}–${hi} serii pe săptămână.`, 'success'); return;
+    }
 
     if (t.dataset.field === 'gym' && state.draft) {
       const c = ctxFrom(t);
@@ -3081,6 +3767,16 @@
       toast(`Pauza la ${esc(exInfo(c.wex.exId).name)}: ${t.value}s — o țin minte și data viitoare.`, 'success');
       return;
     }
+    if (t.dataset.field === 'rir' && state.draft) {
+      const c = ctxFrom(t);
+      if (t.value === '') delete c.set.rir; else c.set.rir = +t.value;
+      t.classList.toggle('is-set', t.value !== '');
+      t.classList.toggle('is-fail', t.value === '0');
+      t.blur();
+      commit();
+      return;
+    }
+    if (t.id === 'plates-bar') { platesBar = +t.value; if (platesKeep) { state.settings.bar = platesBar; commit(); } renderPlates(); return; }
     if (t.dataset.field === 'bw' && state.draft) {
       const c = ctxFrom(t);
       c.set.bw = t.checked;
@@ -3115,7 +3811,7 @@
       toast('Greutatea de azi (' + num(v) + ' kg) a fost salvată.', 'success');
       return;
     }
-    if (t.dataset.setting === 'sound') { state.settings.sound = t.checked; commit(); return; }
+    if (['sound', 'target', 'rir', 'wakeLock'].includes(t.dataset.setting)) { state.settings[t.dataset.setting] = t.checked; commit(); return; }
     if (t.dataset.tpl === 'gym') { tplDraft.items[+t.closest('[data-i]').dataset.i].gym = t.value || null; }
   }
 
@@ -3158,6 +3854,101 @@
     }
   }
 
+  /* ---------- Import CSV (Strong și formate asemănătoare): întâi previzualizare, apoi adăugare ---------- */
+  function downloadBlob(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  let csvDraft = null;
+  let lastImport = null;         // ID-urile adăugate la ultimul import (pentru „Anulează importul”)
+  async function handleCsv(file) {
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) { toast('Fișierul e prea mare (maxim 15 MB).', 'error'); return; }
+    let text;
+    try { text = await file.text(); } catch (e) { toast('Fișierul nu a putut fi citit.', 'error'); return; }
+    csvDraft = { name: file.name, text, unit: 'kg', groups: {}, res: null };
+    const r = K.importCSV(text, { all: allExercises(), unit: 'kg' });
+    if (!r.ok) { csvDraft = null; toast('Import eșuat: ' + esc(r.error), 'error', 6000); return; }
+    openModal({ title: 'Import CSV', size: 'lg', body: '<div id="csv-out"></div>', footer: '<button type="button" class="btn btn-ghost" data-action="modal-close">Anulează</button><button type="button" class="btn btn-primary" id="csv-apply" data-action="csv-apply">Adaugă</button>' });
+    renderCsvPreview();
+  }
+  const csvFresh = () => { const have = new Set(state.workouts.map((w) => w.id)); return csvDraft.res.workouts.filter((w) => !have.has(w.id)); };
+  function updateCsvButton() {
+    const fresh = csvFresh();
+    const miss = csvDraft.res.newExercises.filter((e) => !(csvDraft.groups[e.id] || e.group)).length;
+    const b = $('#csv-apply');
+    if (!b) return;
+    b.disabled = !fresh.length || miss > 0;
+    b.textContent = !fresh.length ? 'Nimic de adăugat' : miss ? `Alege grupa la ${U.plural(miss, 'exercițiu', 'exerciții')}` : `Adaugă ${U.plural(fresh.length, 'antrenament', 'antrenamente')}`;
+  }
+  function renderCsvPreview() {
+    const c = csvDraft;
+    const out = $('#csv-out');
+    if (!c || !out) return;
+    c.res = K.importCSV(c.text, { all: allExercises(), unit: c.unit });
+    const r = c.res; const fresh = csvFresh();
+    const dates = r.workouts.map((w) => w.date).sort();
+    const known = new Set(); r.workouts.forEach((w) => w.exercises.forEach((e) => { if (!r.newExercises.some((x) => x.id === e.exId)) known.add(e.exId); }));
+    const dup = r.workouts.length - fresh.length;
+    out.innerHTML = `<p class="mb-3"><b>${esc(c.name)}</b>: ${U.plural(r.workouts.length, 'antrenament', 'antrenamente')}, ${U.plural(r.sets, 'serie', 'serii')}, ${U.fmtDateYear(dates[0])} – ${U.fmtDateYear(dates[dates.length - 1])}.</p>
+      ${r.needsUnit ? `<div class="set-row"><div><div class="set-row-title">Unitatea de greutate</div><div class="set-row-sub">Fișierul nu o precizează. Alege-o pe cea din aplicația veche.</div></div><div class="seg">${[['kg', 'kg'], ['lb', 'lire (lb)']].map(([v, l]) => `<button type="button" class="${c.unit === v ? 'is-on' : ''}" data-action="csv-unit" data-v="${v}">${l}</button>`).join('')}</div></div>` : ''}
+      ${known.size ? `<div class="info-box"><b>${U.plural(known.size, 'exercițiu recunoscut', 'exerciții recunoscute')}:</b> ${Array.from(known).slice(0, 30).map((id) => esc(shortName(exInfo(id).name))).join(', ')}${known.size > 30 ? '…' : ''}</div>` : ''}
+      ${r.newExercises.length ? `<div class="mt-4"><div class="set-row-title mb-2">${U.plural(r.newExercises.length, 'exercițiu nou', 'exerciții noi')} — verifică grupa</div><div class="flex flex-col gap-2">${r.newExercises.map((e) => `<div class="csv-ex"><span class="text-sm font-semibold truncate">${esc(e.name)}</span><select class="select select-sm" data-csv-group="${esc(e.id)}" aria-label="Grupa pentru ${esc(e.name)}">${groupOptionsHTML(c.groups[e.id] || e.group || '')}</select></div>`).join('')}</div></div>` : ''}
+      <p class="field-hint mt-3">${dup ? `${U.plural(dup, 'antrenament e deja importat și e sărit', 'antrenamente sunt deja importate și sunt sărite')}. ` : ''}${r.skipped ? `${U.plural(r.skipped, 'rând a fost ignorat', 'rânduri au fost ignorate')} (fără repetări, dată sau exercițiu valid). ` : ''}Antrenamentele existente nu se modifică, iar importul se poate anula din Setări cât timp aplicația rămâne deschisă.</p>`;
+    updateCsvButton();
+  }
+  function applyCsv() {
+    const c = csvDraft;
+    if (!c) return;
+    const fresh = csvFresh();
+    const add = c.res.newExercises.map((e) => Object.assign({}, e, { group: c.groups[e.id] || e.group })).filter((e) => fresh.some((w) => w.exercises.some((x) => x.exId === e.id)) && !state.customExercises.some((x) => x.id === e.id));
+    if (!fresh.length || add.some((e) => !D.GROUPS[e.group])) return;
+    const gyms = new Set(state.gyms);
+    fresh.forEach((w) => w.exercises.forEach((e) => { if (gyms.size < 50) gyms.add(e.gym); else if (!gyms.has(e.gym)) e.gym = 'General'; }));
+    // trec prin aceeași curățare ca datele salvate (limite, câmpuri permise)
+    const clean = S.normalize({ schema: 3, workouts: fresh, customExercises: add, gyms: Array.from(gyms) });
+    state.customExercises = state.customExercises.concat(clean.customExercises);
+    state.gyms = clean.gyms;
+    state.workouts = St.sortedWorkouts(state.workouts.concat(clean.workouts));
+    lastImport = { workouts: clean.workouts.map((w) => w.id), exercises: clean.customExercises.map((e) => e.id) };
+    csvDraft = null;
+    calMonth = null; volWeek = null;
+    clearCaches(); commit(); closeModal(); render();
+    toast(`Am adăugat ${U.plural(clean.workouts.length, 'antrenament', 'antrenamente')}. Le găsești în Istoric.`, 'success', 5000);
+  }
+
+  /* ---------- Imaginea cu rezumatul antrenamentului ---------- */
+  let shareFile = null;
+  async function openShare(id) {
+    const w = state.workouts.find((x) => x.id === id);
+    if (!w) return;
+    const prs = new Set(St.detectPRs(state.workouts).filter((p) => p.workoutId === w.id).map((p) => p.exId));
+    const worked = w.exercises.filter(St.hasWork);
+    const MAX = 8;
+    const cv = V.workoutCard({
+      title: tplName(w), date: U.fmtDateLong(w.date), color: tplColor(w.templateId),
+      stats: [{ v: String(St.workoutSetCount(w)), l: 'serii de lucru' }, { v: num(Math.round(St.workoutVolume(w))), l: 'kg ridicate' }, ...(w.durationMin ? [{ v: w.durationMin + ' min', l: 'durată' }] : [])],
+      rows: worked.slice(0, MAX).map((e) => { const info = exInfo(e.exId); const t = St.topSet(e); return { name: shortName(info.name), value: t.kg > 0 ? `${num(t.kg)} kg × ${t.reps}` : `${t.reps} ${info.timed ? 's' : 'rep.'}`, pr: prs.has(e.exId) }; }),
+      more: worked.length > MAX ? '+ ' + U.plural(worked.length - MAX, 'exercițiu', 'exerciții') : '',
+    });
+    let blob;
+    try { blob = await V.toBlob(cv); } catch (e) { toast(esc(e.message), 'error'); return; }
+    shareFile = new File([blob], `gymlog-${w.date}.png`, { type: 'image/png' });
+    const can = !!(navigator.canShare && navigator.canShare({ files: [shareFile] }));
+    openModal({
+      title: 'Imagine de distribuit', size: 'sm',
+      body: `<img src="${cv.toDataURL('image/png')}" alt="Rezumatul antrenamentului ${esc(tplName(w))}" class="share-img"><p class="field-hint mt-3">Imaginea se creează pe dispozitivul tău și nu pleacă nicăieri până nu o trimiți tu.</p>`,
+      footer: `<button type="button" class="btn" data-action="share-save">${icon('download', 15)} Descarcă</button>${can ? `<button type="button" class="btn btn-primary" data-action="share-send">${icon('share', 15)} Distribuie</button>` : ''}`,
+    });
+  }
+  async function shareNow() {
+    if (!shareFile) return;
+    try { await navigator.share({ files: [shareFile] }); closeModal(); } catch (e) { if (e.name !== 'AbortError') toast('Distribuirea nu a mers — folosește „Descarcă”.', 'warn'); }
+  }
+
   /* ============================== PORNIRE ============================== */
   function init() {
     C.init();
@@ -3175,6 +3966,7 @@
     document.addEventListener('keydown', onKeydown);
     document.addEventListener('focusout', onFocusOut);
     window.addEventListener('hashchange', onRoute);
+    document.addEventListener('visibilitychange', () => Wake.update());
     mqMobile.addEventListener('change', () => { if (unlocked && currentTab === 'log') onRoute(); });
 
     // Durata antrenamentului în lucru se actualizează în rezumat.

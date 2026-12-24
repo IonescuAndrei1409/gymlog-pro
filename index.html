@@ -126,6 +126,7 @@
   <div id="modal-root"></div>
   <div id="toast-root" aria-live="polite"></div>
   <input type="file" id="import-file" accept="application/json,.json" hidden>
+  <input type="file" id="csv-file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values" hidden>
 
   <noscript>
     <div style="padding:24px;text-align:center">GymLog Pro are nevoie de JavaScript activat.</div>
@@ -135,6 +136,8 @@
   <script src="js/data.js"></script>      <!-- exerciții, șabloane, istoric real -->
   <script src="js/storage.js"></script>   <!-- localStorage + export/import JSON -->
   <script src="js/stats.js"></script>     <!-- calcule: PR, progres, IMC, calorii -->
+  <script src="js/coach.js"></script>     <!-- ținte, volum, refacere, discuri, CSV -->
+  <script src="js/visuals.js"></script>   <!-- harta mușchilor + imaginea de distribuit -->
   <script src="js/charts.js"></script>    <!-- grafice Chart.js -->
   <script src="js/firebase-config.js"></script> <!-- datele proiectului Firebase (publice) -->
   <script src="js/auth-sync.js"></script> <!-- conturi + sincronizare (SDK-ul se încarcă doar la nevoie) -->

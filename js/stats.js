@@ -74,6 +74,20 @@
    * nu e afișat utilizatorului. La exercițiile la liber (0 kg) comparăm repetările. */
   const score = (kg, reps) => (kg > 0 ? kg * (1 + reps / 30) : reps);
 
+  /* 1RM estimat (Epley): greutatea pe care ai putea-o ridica o singură dată.
+   * Peste 12 repetări estimarea nu mai e de încredere → null. Nu se corectează cu RIR
+   * (nu există o metodă validată pentru asta). */
+  const E1RM_MAX_REPS = 12;
+  function e1rm(kg, reps) {
+    if (!(kg > 0) || !(reps >= 1) || reps > E1RM_MAX_REPS) return null;
+    return reps === 1 ? kg : kg * (1 + reps / 30);
+  }
+  function bestE1rm(wex) {
+    let b = null;
+    for (const s of workSets(wex)) { const e = e1rm(s.kg, s.reps); if (e !== null && (b === null || e > b)) b = e; }
+    return b === null ? null : round(b, 1);
+  }
+
   /* Seria "de top" = cea mai grea; la egalitate, cea cu mai multe repetări. */
   function topSet(wex) {
     let best = null;
@@ -123,7 +137,7 @@
         const entry = {
           date: w.date, workoutId: w.id, gym: wex.gym || 'General', wex,
           top: topSet(wex), totalReps: totalReps(wex), volume: volume(wex),
-          score: bestScore(wex), hasWork: hasWork(wex),
+          score: bestScore(wex), hasWork: hasWork(wex), e1rm: bestE1rm(wex),
         };
         if (!idx.has(wex.exId)) idx.set(wex.exId, []);
         idx.get(wex.exId).push(entry);
@@ -246,7 +260,7 @@
       .filter((e) => e.hasWork && (!gymFilter || gymFilter === 'all' || e.gym === gymFilter))
       .map((e) => ({
         date: e.date, workoutId: e.workoutId, gym: e.gym,
-        maxKg: e.top.kg, topReps: e.top.reps, totalReps: e.totalReps, volume: e.volume, score: e.score,
+        maxKg: e.top.kg, topReps: e.top.reps, totalReps: e.totalReps, volume: e.volume, score: e.score, e1rm: e.e1rm,
         isPR: prIds.has(e.workoutId + '|' + e.gym),
       }));
   }
@@ -521,7 +535,7 @@
   global.GymStats = {
     util,
     GOALS, ACTIVITY,
-    workSets, hasWork, hasAnyData, topSet, totalReps, volume, score,
+    workSets, hasWork, hasAnyData, topSet, totalReps, volume, score, e1rm, bestE1rm,
     workoutVolume, workoutSetCount, sortedWorkouts, buildIndex,
     detectPRs, recordFor, lastReference, lastGymFor, compareSets, compareWorkout,
     gymsFor, progressSeries, progressSummary, biggestProgress, kpis,

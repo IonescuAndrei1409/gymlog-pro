@@ -267,8 +267,8 @@
   }
 
   /* ---------- 3. Antrenamente pe săptămână ---------- */
-  function renderWeekly(canvas, weeks) {
-    const max = Math.max(...weeks.map((w) => w.count), 3);
+  function renderWeekly(canvas, weeks, goal = 2) {
+    const max = Math.max(...weeks.map((w) => w.count), goal, 3);
     return mount('weekly', canvas, {
       type: 'bar',
       data: {
@@ -276,7 +276,7 @@
         datasets: [{
           label: 'Antrenamente',
           data: weeks.map((w) => w.count),
-          backgroundColor: weeks.map((w) => (w.count >= 2 ? '#34d399' : w.count === 1 ? COLORS.brand : 'rgba(148,163,184,.18)')),
+          backgroundColor: weeks.map((w) => (w.count >= goal ? '#34d399' : w.count > 0 ? COLORS.brand : 'rgba(148,163,184,.18)')),
           borderRadius: 8,
           maxBarThickness: 28,
           minBarLength: 3,
@@ -373,11 +373,18 @@
     });
   }
 
+  /* Evoluția 1RM estimat / a volumului: o singură serie, o singură axă (aceeași instanță ca graficul de greutate). */
+  function renderMetric(canvas, points, metric) {
+    return metric === 'e1rm'
+      ? renderTrendLine('progress', canvas, points, { label: '1RM estimat (kg)', unit: 'kg', color: '#a78bfa', rgb: '167, 139, 250', valueColor: '#ddd6fe' })
+      : renderTrendLine('progress', canvas, points, { label: 'Volum pe ședință (kg)', unit: 'kg', color: '#38bdf8', rgb: '56, 189, 248', valueColor: '#bae6fd' });
+  }
+
   function renderMeasure(canvas, series, label) {
     return renderTrendLine('measure', canvas, series, {
       label: label + ' (cm)', unit: 'cm', color: '#38bdf8', rgb: '56, 189, 248', valueColor: '#bae6fd',
     });
   }
 
-  global.GymCharts = { init, ready, renderProgress, renderDonut, renderWeekly, renderWeight, renderMeasure, destroyAll };
+  global.GymCharts = { init, ready, renderProgress, renderDonut, renderWeekly, renderWeight, renderMeasure, renderMetric, destroyAll };
 })(window);

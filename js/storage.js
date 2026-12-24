@@ -76,7 +76,7 @@
    * documente în Firestore) și culori valide. Ce nu e valid se repară sau se elimină. */
   const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
   const HEX_RE = /^#[0-9a-fA-F]{6}$/;
-  const LIMITS = { kgMax: 1000, repsMax: 999, title: 120, note: 2000, name: 60, subtitle: 80, tag: 40, gym: 40, label: 40, exercises: 60, sets: 30, drops: 10 };
+  const LIMITS = { kgMax: 1000, repsMax: 999, title: 120, note: 2000, name: 60, subtitle: 80, tag: 40, gym: 40, label: 40, exercises: 60, sets: 30, drops: 10, pin: 160 };
   const validId = (v) => typeof v === 'string' && ID_RE.test(v);
   const rid = (prefix) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -91,27 +91,57 @@
   const isISODate = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
   const strList = (a, max, itemMax) => (Array.isArray(a) ? a.filter((t) => typeof t === 'string' && t.trim()).map((t) => t.slice(0, itemMax)).slice(0, max) : []);
 
+  const normDrops = (a) => (Array.isArray(a) ? a.slice(0, LIMITS.drops).map((d) => ({ kg: kgVal(d && d.kg), reps: repsVal(d && d.reps) })) : []);
+  const rirVal = (v) => { const n = inRange(v, 0, 10); return n === null ? null : Math.min(4, Math.round(n)); };   // 4 = 4 sau mai multe
+  /* Câmpurile noi (rir, ss, trepte de încălzire) se adaugă doar dacă au valoare: antrenamentele
+   * vechi rămân identice, deci nu se retrimit în cloud la actualizarea aplicației. */
   function normSet(s) {
     s = s || {};
-    return {
-      kg: kgVal(s.kg),
-      reps: repsVal(s.reps),
-      done: !!s.done,
-      drops: Array.isArray(s.drops) ? s.drops.slice(0, LIMITS.drops).map((d) => ({ kg: kgVal(d && d.kg), reps: repsVal(d && d.reps) })) : [],
-    };
+    const out = { kg: kgVal(s.kg), reps: repsVal(s.reps), done: !!s.done, drops: normDrops(s.drops) };
+    const rir = rirVal(s.rir);
+    if (rir !== null) out.rir = rir;
+    return out;
+  }
+  function normWarmup(w) {
+    if (!w) return null;
+    const out = { kg: kgVal(w.kg), reps: repsVal(w.reps), bw: !!w.bw, done: !!w.done };
+    const steps = normDrops(w.drops);
+    if (steps.length) out.drops = steps;
+    return out;
   }
 
   function normExercise(e, i) {
     if (!e || typeof e.exId !== 'string' || !e.exId || e.exId.length > 80) return null;
-    return {
+    const out = {
       uid: typeof e.uid === 'string' && e.uid.length <= 80 ? e.uid : 'x' + Date.now().toString(36) + i,
       exId: e.exId,
       gym: typeof e.gym === 'string' && e.gym.trim() ? e.gym.slice(0, LIMITS.gym) : 'General',
       tags: strList(e.tags, 10, LIMITS.tag),
       note: str(e.note, LIMITS.note),
-      warmup: e.warmup ? { kg: kgVal(e.warmup.kg), reps: repsVal(e.warmup.reps), bw: !!e.warmup.bw, done: !!e.warmup.done } : null,
+      warmup: normWarmup(e.warmup),
       sets: Array.isArray(e.sets) ? e.sets.slice(0, LIMITS.sets).map(normSet) : [],
     };
+    if (typeof e.ss === 'string' && /^[A-Za-z0-9]{1,16}$/.test(e.ss)) out.ss = e.ss;   // superset
+    return out;
+  }
+
+  /* Preferințe pe exercițiu: interval de repetări, pas, notă fixă, obiectiv. */
+  function normExPrefs(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.keys(raw).filter((k) => validId(k) && k !== '__proto__').slice(0, 400).forEach((k) => {
+      const r = raw[k];
+      if (!r || typeof r !== 'object') return;
+      const p = {};
+      const min = inRange(r.min, 1, 100); const max = inRange(r.max, 1, 100);
+      if (min !== null && max !== null && min <= max) { p.min = Math.round(min); p.max = Math.round(max); }
+      const step = inRange(r.step, 0.25, 50); if (step !== null) p.step = Math.round(step * 100) / 100;
+      const pin = str(r.pin, LIMITS.pin).trim(); if (pin) p.pin = pin;
+      const gk = kgVal(r.goalKg); const gr = repsVal(r.goalReps);
+      if (gk !== null && gr !== null) { p.goalKg = gk; p.goalReps = gr; }
+      if (Object.keys(p).length) out[k] = p;
+    });
+    return out;
   }
 
   function normWorkout(w) {
@@ -154,7 +184,8 @@
           name: t.name.slice(0, LIMITS.name), subtitle: str(t.subtitle, LIMITS.subtitle),
           color: HEX_RE.test(t.color) ? t.color : '#7b8cff',
           items: t.items.filter((it) => it && typeof it.exId === 'string' && it.exId.length <= 80).slice(0, LIMITS.exercises)
-            .map((it) => ({ exId: it.exId, gym: typeof it.gym === 'string' && it.gym ? it.gym.slice(0, LIMITS.gym) : null })),
+            .map((it) => Object.assign({ exId: it.exId, gym: typeof it.gym === 'string' && it.gym ? it.gym.slice(0, LIMITS.gym) : null },
+              typeof it.ss === 'string' && /^[A-Za-z0-9]{1,16}$/.test(it.ss) ? { ss: it.ss } : {})),
         }));
       if (!out.templates.length) out.templates = global.GymData.defaultTemplates();
     }
@@ -210,7 +241,17 @@
     const rest = num(st.restSeconds);
     if (rest >= 15 && rest <= 600) out.settings.restSeconds = rest;
     if (typeof st.sound === 'boolean') out.settings.sound = st.sound;
-    if (typeof st.fabMin === 'boolean') out.settings.fabMin = st.fabMin;
+    ['fabMin', 'rir', 'target', 'wakeLock'].forEach((k) => { if (typeof st[k] === 'boolean') out.settings[k] = st[k]; });
+    const wg = inRange(st.weekGoal, 1, 7); if (wg !== null) out.settings.weekGoal = Math.round(wg);
+    const vMin = inRange(st.volMin, 1, 40); const vMax = inRange(st.volMax, 2, 60);
+    if (vMin !== null && vMax !== null && vMin < vMax) { out.settings.volMin = Math.round(vMin); out.settings.volMax = Math.round(vMax); }
+    const bar = inRange(st.bar, 0, 50); if (bar !== null) out.settings.bar = bar;
+    if (Array.isArray(st.plates)) {
+      const pl = Array.from(new Set(st.plates.map((v) => inRange(v, 0.25, 50)).filter((v) => v !== null))).sort((a, b) => b - a).slice(0, 12);
+      if (pl.length) out.settings.plates = pl;
+    }
+    if (isISODate(st.deloadUntil)) out.settings.deloadUntil = st.deloadUntil;
+    out.settings.exPrefs = normExPrefs(st.exPrefs);
 
     const ui = s.ui && typeof s.ui === 'object' ? s.ui : {};
     if (['log', 'history', 'progress', 'body', 'settings'].includes(ui.tab)) out.ui.tab = ui.tab;
@@ -218,6 +259,8 @@
     if (typeof ui.progressGym === 'string') out.ui.progressGym = ui.progressGym.slice(0, LIMITS.gym);
     if (['last', 7, 30, 90, 0].includes(ui.donutRange)) out.ui.donutRange = ui.donutRange;
     if (['groups', 'zones'].includes(ui.donutView)) out.ui.donutView = ui.donutView;
+    if (['kg', 'e1rm', 'vol'].includes(ui.progressMetric)) out.ui.progressMetric = ui.progressMetric;
+    if (['recovery', 'volume'].includes(ui.muscleView)) out.ui.muscleView = ui.muscleView;
     if (typeof ui.compareId === 'string') out.ui.compareId = ui.compareId.slice(0, 80);
     if (typeof ui.historyFilter === 'string') out.ui.historyFilter = ui.historyFilter.slice(0, 80);
 
@@ -344,6 +387,7 @@
     exportJSON,
     readImportFile,
     validId,
+    normWorkout,
     LIMITS,
     kgVal,
     repsVal,

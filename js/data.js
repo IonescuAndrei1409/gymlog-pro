@@ -53,6 +53,7 @@
    * group      – cheie din GROUPS
    * muscle     – detaliu opțional (ex: "Deltoid lateral"); implicit = grupa
    * bodyweight – cu greutatea corpului (kg = greutate adăugată, gol = la liber)
+   * timed      – se măsoară în secunde, nu în repetări (plank)
    * aka        – alte denumiri folosite la căutare (inclusiv numele vechi din aplicație)
    * Primele 28 de id-uri sunt cele din versiunile anterioare — istoricul rămâne legat de ele. */
   const x = (id, name, group, o = {}) => Object.assign({ id, name, group }, o);
@@ -137,8 +138,8 @@
     x('hanging_leg_raise', 'Ridicări de picioare la bară (Hanging leg raise)', 'abdomen', { bodyweight: true }),
     x('knee_raise', 'Ridicări de genunchi la paralele (Captain’s chair knee raise)', 'abdomen', { bodyweight: true }),
     x('lying_leg_raise', 'Ridicări de picioare culcat (Lying leg raise)', 'abdomen', { bodyweight: true }),
-    x('plank', 'Plank — repetări = secunde (Plank)', 'abdomen', { bodyweight: true, aka: 'planșă' }),
-    x('side_plank', 'Plank lateral — repetări = secunde (Side plank)', 'abdomen', { muscle: 'Oblici', bodyweight: true }),
+    x('plank', 'Plank (Plank)', 'abdomen', { bodyweight: true, timed: true, aka: 'planșă planse secunde' }),
+    x('side_plank', 'Plank lateral (Side plank)', 'abdomen', { muscle: 'Oblici', bodyweight: true, timed: true }),
     x('russian_twist', 'Rotații rusești (Russian twist)', 'abdomen', { muscle: 'Oblici' }),
     x('bicycle_crunch', 'Abdomene bicicletă (Bicycle crunch)', 'abdomen', { muscle: 'Oblici', bodyweight: true }),
     x('ab_wheel', 'Roata pentru abdomen (Ab wheel rollout)', 'abdomen', { bodyweight: true }),
@@ -183,13 +184,57 @@
     x('adductor', 'Aparat adductori (Hip adduction machine)', 'adductori', { aka: 'adductor interior coapsa' }),
     x('cable_adduction', 'Adducții la cablu (Cable hip adduction)', 'adductori'),
     x('sumo_goblet', 'Genuflexiuni sumo cu gantera (Sumo goblet squat)', 'adductori', { muscle: 'Adductori / Fesieri' }),
-    x('copenhagen', 'Plank Copenhaga — repetări = secunde (Copenhagen plank)', 'adductori', { bodyweight: true }),
+    x('copenhagen', 'Plank Copenhaga (Copenhagen plank)', 'adductori', { bodyweight: true, timed: true }),
     // ---------- Abductori ----------
     x('abductor', 'Aparat abductori (Hip abduction machine)', 'abductori', { muscle: 'Abductori / Fesier mijlociu', aka: 'abductor exterior coapsa' }),
     x('cable_abduction', 'Abducții la cablu (Cable hip abduction)', 'abductori'),
     x('band_walk', 'Mers lateral cu bandă elastică (Lateral band walk)', 'abductori', { bodyweight: true }),
     x('side_leg_raise', 'Ridicări laterale de picior culcat (Side-lying leg raise)', 'abductori', { bodyweight: true }),
   ];
+
+  /* ---------- Mușchi secundari ----------
+   * Grupele care ajută la un exercițiu compus. La volumul săptămânal, o serie contează
+   * 1 pentru grupa principală și 0,5 pentru fiecare grupă secundară (metoda „fracționată”). */
+  const SECONDARY = {
+    bench: ['triceps', 'umeri'], db_bench: ['triceps', 'umeri'], incline_bench: ['triceps', 'umeri'], chest_incline_db: ['triceps', 'umeri'],
+    decline_bench: ['triceps', 'umeri'], chest_press: ['triceps', 'umeri'], incline_machine_press: ['triceps', 'umeri'], smith_incline: ['triceps', 'umeri'],
+    dips: ['triceps', 'umeri'], pushups: ['triceps', 'umeri'], db_pullover: ['spate'],
+    tractiuni: ['biceps'], chinups: ['biceps'], assisted_pullup: ['biceps'], pulldown: ['biceps'], close_pulldown: ['biceps'],
+    pulley: ['biceps'], ramat_gantera: ['biceps'], barbell_row: ['biceps'], tbar_row: ['biceps'], machine_row: ['biceps'],
+    deadlift: ['fesieri', 'femurali'], back_ext: ['fesieri', 'femurali'],
+    ohp: ['triceps'], umeri_gantere: ['triceps'], umeri_aparat: ['triceps'], arnold_press: ['triceps'], face_pull: ['spate'], upright_row: ['spate'],
+    hammer_curl: ['antebrat'], reverse_curl: ['biceps'], farmer_walk: ['spate'],
+    close_grip_bench: ['piept', 'umeri'], bench_dips: ['piept'], triceps_dip_machine: ['piept'],
+    genuflexiuni: ['fesieri', 'adductori'], front_squat: ['fesieri'], smith_squat: ['fesieri'], hack_squat: ['fesieri'], goblet_squat: ['fesieri'],
+    pendulum_squat: ['fesieri'], presa: ['fesieri'], lunges: ['fesieri'], bulgarian: ['fesieri'], step_up: ['fesieri'],
+    rdl: ['fesieri', 'spate'], stiff_leg_dl: ['fesieri', 'spate'], good_morning: ['fesieri', 'spate'],
+    hip_thrust: ['femurali'], hip_thrust_machine: ['femurali'], glute_bridge: ['femurali'],
+    sumo_deadlift: ['femurali', 'cvadriceps', 'spate'], reverse_lunge: ['cvadriceps'], sumo_goblet: ['cvadriceps', 'fesieri'],
+  };
+
+  /* ---------- Echipamentul ----------
+   * bara / gantere / aparat / cablu / corp — decide pasul de greutate propus și dacă are sens
+   * calculatorul de discuri. Se deduce din nume; excepțiile sunt în tabel. */
+  const EQUIP = {
+    bench: 'bara', incline_bench: 'bara', decline_bench: 'bara', smith_incline: 'bara', barbell_row: 'bara', tbar_row: 'bara', deadlift: 'bara',
+    barbell_shrug: 'bara', ohp: 'bara', upright_row: 'bara', barbell_curl: 'bara', ez_curl: 'bara', preacher_curl: 'bara', skullcrusher: 'bara',
+    close_grip_bench: 'bara', genuflexiuni: 'bara', front_squat: 'bara', smith_squat: 'bara', smith_calf: 'bara', rdl: 'bara', stiff_leg_dl: 'bara',
+    good_morning: 'bara', hip_thrust: 'bara', sumo_deadlift: 'bara',
+    arnold_press: 'gantere', front_raise: 'gantere', hammer_curl: 'gantere', incline_curl: 'gantere', concentration_curl: 'gantere', antebrat: 'gantere',
+    reverse_wrist_curl: 'gantere', reverse_curl: 'gantere', farmer_walk: 'gantere', russian_twist: 'gantere', goblet_squat: 'gantere', bulgarian: 'gantere',
+    step_up: 'gantere', glute_bridge: 'gantere', reverse_lunge: 'gantere', standing_calf: 'gantere', face_pull: 'cablu',
+    pulldown: 'cablu', close_pulldown: 'cablu', assisted_pullup: 'aparat', presa: 'aparat',
+  };
+  function equipOf(e) {
+    if (!e) return 'aparat';
+    if (EQUIP[e.id]) return EQUIP[e.id];
+    if (e.bodyweight) return 'corp';
+    const t = fold(e.name);
+    if (/(gant|dumbbell|kettle)/.test(t)) return 'gantere';
+    if (/(cablu|scripete|cable|pulldown|pushdown|helcometru)/.test(t)) return 'cablu';
+    if (/(\bbara\b|barbell|\bez\b|smith|halter)/.test(t)) return 'bara';
+    return 'aparat';
+  }
 
   /* ---------- Grupa pentru exercițiile create de utilizator ----------
    * Datele vechi foloseau 5 grupe mari (legs / chest / back / arms / core).
@@ -235,6 +280,10 @@
    * Tag-ul contează la scripeți și aparate: 50 kg la "Salsa" ≠ 50 kg la "Columbia".
    * Comparațiile și recordurile se fac doar între sesiuni din aceeași sală. */
   const GYMS = ['General', 'Columbia', 'Salsa'];
+
+  /* Discurile uzuale într-o sală (kg, bucata) și barele. */
+  const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+  const BARS = [{ kg: 20, label: 'Olimpică 20 kg' }, { kg: 15, label: '15 kg' }, { kg: 10, label: 'EZ 10 kg' }, { kg: 0, label: 'Fără bară' }];
 
   /* ---------- Tag-uri rapide pentru notițe ---------- */
   const NOTE_TAGS = ['Controlat / Lent', 'Cu ajutor', 'Greu', 'Obosit'];
@@ -375,6 +424,18 @@
 
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
+  /* Setările. exPrefs = preferințe pe exercițiu: { exId: { min, max, step, pin, goalKg, goalReps } }
+   * (interval de repetări, pas de greutate, notă fixă, obiectiv). Stau în „settings”, deci se
+   * sincronizează cu regulile Firestore deja publicate. */
+  function defaultSettings() {
+    return {
+      restSeconds: 90, sound: true, fabMin: false,
+      rir: true, target: true, wakeLock: true,
+      weekGoal: 3, volMin: 12, volMax: 20,
+      bar: 20, plates: PLATES.slice(), deloadUntil: null, exPrefs: {},
+    };
+  }
+
   /* Starea completă a aplicației (aceeași formă e salvată în localStorage).
    * Un utilizator nou (invitat sau cont) pornește de aici: fără antrenamente,
    * doar cu cele 4 șabloane de zi. */
@@ -390,8 +451,8 @@
       measureTypes: clone(DEFAULT_MEASURES),
       measureLog: [],
       exerciseRest: {},          // pauza ținută minte pe exercițiu: { exId: secunde }
-      settings: { restSeconds: 90, sound: true, fabMin: false },
-      ui: { tab: 'log', progressEx: null, progressGym: 'all', donutRange: 30, donutView: 'groups', compareId: null, historyFilter: 'all' },
+      settings: defaultSettings(),
+      ui: { tab: 'log', progressEx: null, progressGym: 'all', progressMetric: 'kg', donutRange: 30, donutView: 'groups', muscleView: 'recovery', compareId: null, historyFilter: 'all' },
       draft: null,
     };
   }
@@ -407,7 +468,7 @@
 
   global.GymData = Object.freeze({
     GROUPS, GROUP_ORDER, ZONES, ZONE_ORDER, EXERCISES, GYMS, NOTE_TAGS,
-    inferGroup, resolveGroup, fold,
+    inferGroup, resolveGroup, fold, SECONDARY, equipOf, PLATES, BARS, defaultSettings,
     REST_PRESETS: [60, 90, 120],
     TEMPLATE_COLORS: ['#f472b6', '#fb923c', '#c084fc', '#38bdf8', '#34d399', '#facc15', '#f87171', '#7b8cff'],
     REAL_HISTORY_COUNT: REAL_HISTORY.length,

@@ -72,12 +72,12 @@ Aplicația e o **PWA**. O deschizi o singură dată de pe link-ul `https` și o 
 
 | Tab | Funcționalități |
 |---|---|
-| **Antrenament** | <ul><li>4 șabloane de zi (Chest / Leg / Brațe + Umeri + Abd / Back) + șabloane proprii</li><li>pe telefon, antrenamentul are **pagina lui**, cu „← Antrenamente” (merge și butonul Înapoi al telefonului)</li><li>tabel pe exerciții: Încălzire + Seria 1–3, cu `+ Adaugă serie`; pe telefon, câte o serie pe rând, cu loc pentru valori ca 102,5</li><li>zecimale cu virgulă sau punct (41,5 = 41.5); valorile imposibile sunt respinse</li><li>starea fiecărui exercițiu: Neînceput / Început / În lucru / Finalizat</li><li>**buton plutitor** către seria curentă, minimizabil într-o etichetă pe margine</li><li>**catalog de 119 exerciții** în 13 grupe musculare, cu denumiri în română și engleză; căutare în ambele limbi</li><li>salvarea se face din cardul de la finalul antrenamentului; tot ce completezi se păstrează automat</li><li>**„Ultima dată (20 Nov): Înc: 50×12 \| S1: 120×12 …”** în capul fiecărui exercițiu</li><li>butonul **„Ca data trecută”**: completează doar căsuțele goale și nu bifează nimic</li><li>**pauză pe exercițiu** (60 / 90 / 120 / 180 s), ținută minte</li><li>**durata antrenamentului**, de la prima serie bifată</li><li>**drop-set** nativ (`+ Drop`)</li><li>insigne live: `▲ +5 kg` / `= egal` / `Record!`</li><li>tag de sală și notițe rapide</li></ul> |
+| **Antrenament** | <ul><li>4 șabloane de zi (Chest / Leg / Brațe + Umeri + Abd / Back) + șabloane proprii</li><li>pe telefon, antrenamentul are **pagina lui**, cu „← Antrenamente” (merge și butonul Înapoi al telefonului)</li><li>tabel pe exerciții: Încălzire + Seria 1–3, cu `+ Adaugă serie`; pe telefon, câte o serie pe rând, cu loc pentru valori ca 102,5</li><li>zecimale cu virgulă sau punct (41,5 = 41.5); valorile imposibile sunt respinse</li><li>starea fiecărui exercițiu: Neînceput / Început / În lucru / Finalizat</li><li>**buton plutitor** către seria curentă, minimizabil într-o etichetă pe margine</li><li>**catalog de 119 exerciții** în 13 grupe musculare, cu denumiri în română și engleză; căutare în ambele limbi</li><li>salvarea se face din cardul de la finalul antrenamentului; tot ce completezi se păstrează automat</li><li>**„Ultima dată (20 Nov): Înc: 50×12 \| S1: 120×12 …”** în capul fiecărui exercițiu</li><li>butonul **„Ca data trecută”**: completează doar căsuțele goale și nu bifează nimic</li><li>**pauză pe exercițiu** (60 / 90 / 120 / 180 s), ținută minte</li><li>**durata antrenamentului**, de la prima serie bifată</li><li>**drop-set** nativ (`+ Drop`)</li><li>insigne live: `▲ +5 kg` / `= egal` / `Record!`</li><li>tag de sală și notițe rapide</li><li>**ținta de azi** prin progresie dublă, avertisment de stagnare, săptămână de descărcare</li><li>**RIR** pe serie, **superseturi**, trepte de încălzire, calculator de discuri, înlocuirea exercițiului, notă fixă, cronometru pentru plank</li></ul> |
 | **Cronometru** | <ul><li>pornește la bifarea unei serii, cu pauza exercițiului</li><li>Pauză / Reset / +15s</li><li>3 bipuri discrete (Web Audio) + vibrație</li></ul> |
-| **Istoric** | <ul><li>**calendarul lunii**: zile colorate după tipul antrenamentului</li><li>click pe o zi → sare la antrenamentul respectiv</li><li>rezumatul lunii</li><li>antrenamente grupate pe luni, cu recorduri și durată</li><li>Editează / Repetă / Șterge</li></ul> |
-| **Progres** | <ul><li>KPI: total antrenamente, frecvență/săptămână, PR-uri luna aceasta, cel mai mare progres</li><li>grafic pe exercițiu cu **filtru 30 de zile / 3 luni / Tot** și rezumat în cuvinte simple</li><li>**istoricul recordurilor** la exercițiul ales</li><li>**Azi vs. Tura trecută**</li><li>donut pe grupe musculare: Ultimul antrenament / 7 / 30 / 90 zile / Tot, pe grupe sau pe zone; numără doar seriile de lucru și arată ce grupe n-ai lucrat sau ai sărit</li><li>constanță săptămânală</li><li>recorduri recente</li></ul> |
+| **Istoric** | <ul><li>**calendarul lunii**: zile colorate după tipul antrenamentului</li><li>click pe o zi → sare la antrenamentul respectiv</li><li>rezumatul lunii</li><li>antrenamente grupate pe luni, cu recorduri și durată</li><li>Editează / Repetă / Șterge</li><li>**imagine de distribuit** cu rezumatul antrenamentului, creată pe dispozitiv</li></ul> |
+| **Progres** | <ul><li>KPI: total antrenamente, frecvență/săptămână, PR-uri luna aceasta, cel mai mare progres</li><li>grafic pe exercițiu cu **filtru 30 de zile / 3 luni / Tot** și rezumat în cuvinte simple</li><li>același grafic pentru **1RM estimat** și **volum**</li><li>**harta mușchilor**: refacere estimată și volum pe săptămână</li><li>**obiective** pe exerciții și recorduri pe număr de repetări</li><li>**istoricul recordurilor** la exercițiul ales</li><li>**Azi vs. Tura trecută**</li><li>donut pe grupe musculare: Ultimul antrenament / 7 / 30 / 90 zile / Tot, pe grupe sau pe zone; numără doar seriile de lucru și arată ce grupe n-ai lucrat sau ai sărit</li><li>constanță săptămânală</li><li>recorduri recente</li></ul> |
 | **Corp** | <ul><li>profil: sex, vârstă, înălțime, greutate, obiectiv, activitate</li><li>**IMC** cu bară colorată</li><li>**necesar caloric** + proteine</li><li>graficul greutății</li><li>**greutate țintă**: estimează când o atingi, în ritmul actual</li><li>**măsurători corporale**: talie, piept, braț, coapsă; lista e editabilă</li></ul> |
-| **Setări** | <ul><li>**Cont**: username, stare sincronizare, Sincronizează acum, Ieși din cont</li><li>**Exercițiile mele**: redenumire, schimbarea grupei, ștergere (doar dacă nu e folosit)</li><li>Export / Import JSON</li><li>Resetează / Încarcă date reale</li><li>Șterge tot</li><li>pauza implicită și sunetul</li><li>editor de șabloane</li><li>săli / aparate</li><li>instalare pe telefon</li></ul> |
+| **Setări** | <ul><li>**Cont**: username, stare sincronizare, Sincronizează acum, Ieși din cont</li><li>**Exercițiile mele**: redenumire, schimbarea grupei, ștergere (doar dacă nu e folosit)</li><li>**Ajutor la antrenament**: țintă, RIR, ecran aprins, obiectiv săptămânal, reper de volum, descărcare</li><li>Export / Import JSON</li><li>Export CSV; import CSV cu previzualizare</li><li>Resetează / Încarcă date reale</li><li>Șterge tot</li><li>pauza implicită și sunetul</li><li>editor de șabloane</li><li>săli / aparate</li><li>instalare pe telefon</li></ul> |
 
 ---
 
@@ -91,6 +91,8 @@ TEMA_TPI/
 │   ├── data.js             GymData    – exerciții, grupe, săli, 4 șabloane, istoricul real (9 sesiuni), măsurători implicite
 │   ├── storage.js          GymStorage – localStorage pe profil (invitat / cont), validare, Export / Import JSON
 │   ├── stats.js            GymStats   – calcule pure: PR-uri, istoric recorduri, comparații, rezumate, IMC, calorii, ETA țintă
+│   ├── coach.js            GymCoach   – calcule pure: ținte, stagnare, volum, refacere, încălzire, discuri, CSV
+│   ├── visuals.js          GymVisuals – harta mușchilor (SVG) și imaginea de distribuit (canvas)
 │   ├── charts.js           GymCharts  – graficele Chart.js (progres, donut, săptămânal, greutate + țintă, măsurători)
 │   ├── firebase-config.js  configurarea proiectului Firebase
 │   ├── auth-sync.js        GymSync    – logare (email, Google), sincronizare offline-first cu Firestore
@@ -100,16 +102,16 @@ TEMA_TPI/
 ├── manifest.webmanifest    nume, iconițe, culori → aplicația se poate instala pe telefon
 ├── icons/                  iconițele aplicației + codul QR
 ├── firestore.rules         regulile de securitate Firestore (se publică din Firebase Console)
-├── tests/                  teste automate: ui.test.js, rules.test.js, account.test.js
+├── tests/                  teste automate: ui, coach, coach-ui, rules, account
 ├── screenshots_prezentare/ capture.js (Playwright, 7 capturi) + deck/ (generatorul prezentării)
 ├── README.md
 ├── PREZENTARE_NOTE.md      notițe pentru slide-uri
 └── GymLog_Pro_Prezentare_TPI_v3.pptx   prezentarea (12 slide-uri + bibliografie, cu note pentru vorbitor)
 ```
 
-Ordinea scripturilor contează: `data → storage → stats → charts → firebase-config → auth-sync → app`.
+Ordinea scripturilor contează: `data → storage → stats → coach → visuals → charts → firebase-config → auth-sync → app`.
 - Fiecare modul e un IIFE care expune un singur obiect global.
-- `stats.js` nu atinge DOM-ul, deci calculele pot fi testate separat (de exemplu în Node).
+- `stats.js` și `coach.js` nu ating DOM-ul, deci calculele pot fi testate separat (de exemplu în Node).
 - `auth-sync.js` încarcă Firebase doar la logare.
 
 ---
@@ -121,6 +123,8 @@ Testele automate sunt în `tests/` și rulează pe un server local, cu date de t
 | Fișier | Ce verifică | Cum rulează |
 |---|---|---|
 | `tests/ui.test.js` | logarea fără „flash”, sesiune falsă, zecimale și drop-set la 320 / 360 / 390 px, starea exercițiilor, butonul plutitor, navigarea pe telefon, recuperarea antrenamentului, salvarea, exercițiile proprii, graficul pe grupe, migrarea datelor vechi, import cu XSS | invitat, fără Firebase |
+| `tests/coach.test.js` | calculele din `coach.js`: ținte, stagnare, volum, refacere, discuri, CSV | Node, fără browser |
+| `tests/coach-ui.test.js` | tehnicile de antrenament în interfață, la 320 / 360 / 390 px și pe desktop | invitat, fără Firebase |
 | `tests/rules.test.js` | 39 de cazuri pentru `firestore.rules`: izolarea conturilor, validarea datelor, username unic | Firebase Emulator Suite |
 | `tests/account.test.js` | cont nou cu username, salutul, sincronizarea, ieșirea din cont, username ocupat, cont fără username, sesiune revocată | Firebase Emulator Suite |
 
@@ -167,6 +171,16 @@ npm run capture
 | `07_logare.png` | ecranul de bun venit |
 
 Prezentarea se regenerează din `screenshots_prezentare/deck/`. Rulezi întâi `npm install`, apoi `node shots.js` și `node build_deck.js`. Generatorul folosește și capturile de prompturi din `screenshots_prezentare/prompturi/`.
+
+---
+
+## Pe ce se bazează calculele
+
+- **1RM estimat:** formula Epley, doar la serii de cel mult 12 repetări. E orientativ.
+- **Reperul de 12–20 de serii pe săptămână:** [Baz-Valle și colab., 2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC8884877), pe puține studii cu bărbați tineri antrenați. Se poate schimba din Setări.
+- **Seriile indirecte la jumătate:** [Pelland și colab., preprint](https://sportrxiv.org/index.php/server/preprint/view/537).
+- **Refacerea musculară:** regulă proprie, simplificată (24 h + 4 h pe serie, maximum 96 h), pornind de la studii în care performanța revine la 48–72 h. Nu e o măsurătoare.
+- **Descărcarea:** sugerată după 6 săptămâni la rând; antrenorii o recomandă de obicei la [4–6 săptămâni](https://pmc.ncbi.nlm.nih.gov/articles/PMC10511399/).
 
 ---
 
