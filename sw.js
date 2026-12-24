@@ -11,7 +11,7 @@
  *
  * La o versiune nouă a aplicației, crește VERSION ca telefoanele să o preia.
  * ===================================================================== */
-const VERSION = 'gymlog-v5';
+const VERSION = 'gymlog-v6';
 const FONTS = 'gymlog-fonts';
 
 const APP_SHELL = [

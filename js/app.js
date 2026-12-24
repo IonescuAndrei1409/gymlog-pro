@@ -25,13 +25,13 @@
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
-  const APP_VERSION = '2.1.0';
+  const APP_VERSION = '2.1.1';
   const BASE_TITLE = document.title;
   let state = null;
   let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
   let currentTab = null;
   let unlocked = false;          // aplicația e afișată doar după ce știm cine o folosește (invitat / cont verificat)
-  let logRoute = 'picker';       // pe telefon: 'picker' (alegi ziua) sau 'session' (pagina antrenamentului)
+  let logRoute = 'picker';       // 'picker' (alegi ziua) sau 'session' (pagina antrenamentului), pe orice ecran
   let lastRoute = { tab: null, sub: '' };
   const mqMobile = window.matchMedia('(max-width: 767px)');
   const isMobile = () => mqMobile.matches;
@@ -167,7 +167,7 @@
     else location.hash = h; // → hashchange → onRoute → setTab
   }
 
-  /* #antrenament = alegerea zilei · #antrenament/sesiune = pagina antrenamentului (pe telefon) */
+  /* #antrenament = alegerea zilei · #antrenament/sesiune = pagina antrenamentului (telefon și calculator) */
   function parseHash() {
     const [t, sub] = location.hash.slice(1).split('/');
     return { tab: HASH_TO_TAB[t] || null, sub: sub || '' };
@@ -178,7 +178,7 @@
     if (tab === 'log') {
       if (sub === 'sesiune' && state.draft) logRoute = 'session';
       else if (sub === 'sesiune') { logRoute = 'picker'; history.replaceState(null, '', '#antrenament'); }
-      else if (state.draft && isMobile() && prev.tab !== 'log') {
+      else if (state.draft && prev.tab !== 'log') {
         // Vii din alt tab și ai un antrenament în lucru → direct la el.
         logRoute = 'session';
         history.replaceState(null, '', '#antrenament/sesiune');
@@ -187,12 +187,11 @@
     lastRoute = { tab: tab || 'log', sub: logRoute === 'session' && (tab || 'log') === 'log' ? 'sesiune' : '' };
     if (unlocked) setTab(tab || 'log');
   }
-  /* Deschide pagina antrenamentului în lucru (pe telefon e o pagină separată, cu „înapoi”).
+  /* Deschide pagina antrenamentului în lucru (o pagină separată, cu „înapoi”).
    * Din lista de zile intrăm cu pushState (marcat), ca „← Antrenamente” și butonul Înapoi
    * al telefonului să ducă exact înapoi la listă. */
   function openSession() {
     if (!state.draft) return;
-    if (!isMobile()) { if (currentTab !== 'log') go('log'); else renderLog(); scrollToList(); return; }
     if (location.hash === '#antrenament/sesiune') { logRoute = 'session'; setTab('log'); return; }
     if (currentTab === 'log' && logRoute === 'picker') { history.pushState({ gl: 'from-picker' }, '', '#antrenament/sesiune'); onRoute(); }
     else location.hash = '#antrenament/sesiune';
@@ -201,9 +200,6 @@
     if (history.state && history.state.gl === 'from-picker') { history.back(); return; }
     history.replaceState(null, '', '#antrenament');
     onRoute();
-  }
-  function scrollToList() {
-    requestAnimationFrame(() => { const l = $('#ex-list'); if (l) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   }
 
   function setTab(tab) {
@@ -268,8 +264,7 @@
   function renderLog() {
     const el = $('#view-log');
     const d = state.draft;
-    const mobile = isMobile();
-    if (d && mobile && logRoute === 'session') {
+    if (d && logRoute === 'session') {
       el.innerHTML = sessionBarHTML(d) + draftHTML(d);
       Fab.update();
       return;
@@ -278,22 +273,20 @@
     el.innerHTML = `
       <div class="page-head">
         <div>
-          <h1 class="h1">${d && !mobile ? esc(d.title) : 'Antrenament nou'}</h1>
-          <p class="lead">${d && !mobile
-            ? 'Completează tabelul cu <b>kg × repetări</b>. Bifează ✓ seria ca să pornească pauza. Valorile gri = ce ai făcut data trecută.'
-            : 'Alege ziua de azi — exercițiile se încarcă automat, împreună cu ce ai ridicat data trecută.'}</p>
+          <h1 class="h1">Antrenament nou</h1>
+          <p class="lead">Alege ziua de azi — exercițiile se încarcă automat, împreună cu ce ai ridicat data trecută.</p>
         </div>
         <button type="button" class="btn btn-sm" data-action="go" data-tab="settings" data-focus="templates-card">${icon('edit', 15)} Creează / editează șabloane</button>
       </div>
       ${lastSaved && !d ? savedBannerHTML() : ''}
-      ${!d || mobile ? coachStripHTML() : ''}
-      ${d && mobile ? continueCardHTML(d) : ''}
+      ${coachStripHTML()}
+      ${d ? continueCardHTML(d) : ''}
       <div class="tpl-grid">${state.templates.map(tplCardHTML).join('')}</div>
-      ${d ? (mobile ? '' : draftHTML(d)) : emptyLogHTML()}`;
+      ${d ? '' : emptyLogHTML()}`;
     Fab.update();
   }
 
-  /* Bara de sus a paginii de antrenament (telefon): înapoi la listă + progres. */
+  /* Bara de sus a paginii de antrenament: înapoi la listă + progres. */
   function sessionBarHTML(d) {
     const st = draftStats();
     return `<div class="session-bar">
@@ -303,7 +296,7 @@
     </div>`;
   }
 
-  /* Pe telefon, în lista de zile: cardul care te duce înapoi la antrenamentul în lucru. */
+  /* În lista de zile: cardul care te duce înapoi la antrenamentul în lucru. */
   function continueCardHTML(d) {
     const st = draftStats();
     const mins = draftMinutes(d);
@@ -354,12 +347,10 @@
   }
 
   function draftHTML(d) {
-    const color = tplColor(d.templateId);
     const orig = d.editingId ? state.workouts.find((w) => w.id === d.editingId) : null;
     return `
-      <div class="card draft-head ${isMobile() ? 'mt-3' : 'mt-5'}">
+      <div class="card draft-head mt-3">
         <div class="flex flex-wrap items-center gap-3">
-          ${isMobile() ? '' : `<span class="tpl-badge" style="--c:${esc(color)}">${esc(d.title)}</span>`}
           ${orig ? `<span class="badge badge-new">${icon('edit', 13)} Editezi antrenamentul din ${fmtDate(orig.date)}</span>` : ''}
           <span class="text-sm muted" data-draft-stats>${draftStatsText()}</span>
           <label class="flex items-center gap-2 ml-auto text-sm muted">${icon('calendar', 16)} Data
@@ -730,16 +721,15 @@
     items.forEach((it) => state.draft.exercises.push(newDraftExercise(it.exId, it.gym, it.ss)));
     fixSupersets(state.draft.exercises);
     commit();
-    if (isMobile()) { openSession(); window.scrollTo(0, 0); return; }
-    if (currentTab === 'log') renderLog(); else go('log');
-    scrollToList();
+    openSession();
+    window.scrollTo(0, 0);
   }
 
   async function startTemplate(id) {
     const t = tplById(id);
     if (!t) return;
     const d = state.draft;
-    if (d && d.templateId === id && !d.editingId) { if (isMobile()) openSession(); else scrollToList(); return; }
+    if (d && d.templateId === id && !d.editingId) { openSession(); return; }
     if (draftHasData(d)) {
       const ok = await confirmModal({
         title: 'Înlocuiești antrenamentul început?',
@@ -852,7 +842,7 @@
     lastSaved = { id: w.id, title: tplName(w), date: w.date, exercises: exercises.length, sets: St.workoutSetCount(w), volume: St.workoutVolume(w), prs, extra: orig ? 0 : K.extraRecords(state.workouts, w).filter((x) => x.type === 'e1rm').length, tplDiff: !orig && templateDiffers(w) };
     S.saveNow(state);
     setSaveStatus('saved');
-    if (isMobile() && logRoute === 'session') { logRoute = 'picker'; history.replaceState(null, '', '#antrenament'); lastRoute = { tab: 'log', sub: '' }; }
+    if (logRoute === 'session') { logRoute = 'picker'; history.replaceState(null, '', '#antrenament'); lastRoute = { tab: 'log', sub: '' }; }
     renderLog();
     window.scrollTo({ top: 0, behavior: 'smooth' });
     toast(prs ? `Antrenament salvat — ${U.plural(prs, 'record nou', 'recorduri noi')}!` : 'Antrenament salvat.', 'success');
@@ -2497,7 +2487,7 @@
     },
     visible() {
       if (!this.el || !unlocked || currentTab !== 'log' || !state || !state.draft) return false;
-      if (isMobile() && logRoute !== 'session') return false;
+      if (logRoute !== 'session') return false;
       if (document.body.classList.contains('auth-open') || $('#modal-backdrop')) return false;
       const a = document.activeElement;
       if (isMobile() && a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT')) return false;
@@ -3967,7 +3957,7 @@
     document.addEventListener('focusout', onFocusOut);
     window.addEventListener('hashchange', onRoute);
     document.addEventListener('visibilitychange', () => Wake.update());
-    mqMobile.addEventListener('change', () => { if (unlocked && currentTab === 'log') onRoute(); });
+    mqMobile.addEventListener('change', () => { if (unlocked && currentTab === 'log') renderLog(); });
 
     // Durata antrenamentului în lucru se actualizează în rezumat.
     setInterval(() => {

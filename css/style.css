@@ -118,6 +118,14 @@
   .save-status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.18); transition: background 0.2s; }
   .save-status.is-saving .dot { background: var(--same); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18); }
   .save-status.is-off .dot { background: var(--down); }
+  /* Fereastră medie (tabletă, panou lateral): antetul se strânge, ca butonul de cont să rămână pe ecran */
+  @media (min-width: 768px) and (max-width: 1151px) {
+    .topbar-inner { gap: 14px; }
+    .brand-sub { display: none; }
+    .tab { padding: 8px 10px; gap: 6px; }
+    .save-status .txt { display: none !important; }
+  }
+  @media (min-width: 768px) and (max-width: 899px) { .tab { padding: 8px 12px; } .tab .ico { display: none; } }
 
   main.wrap { padding-top: 26px; padding-bottom: 48px; }
   .view { display: none; }
@@ -690,14 +698,21 @@
   .measure-form .input[data-measure] { padding-right: 32px; }
   .measure-form .btn { height: 34px; }
 
-  /* =================== Telefon: pagina antrenamentului =================== */
+  /* =================== Pagina antrenamentului (telefon și calculator) =================== */
   .session-bar {
     position: sticky; top: 58px; z-index: 35; display: flex; align-items: center; gap: 10px;
     margin: -18px -16px 0; padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--border-soft);
   }
   .session-back { display: inline-flex; align-items: center; gap: 4px; height: 38px; padding: 0 12px 0 6px; margin-left: -6px; border-radius: 10px; border: 0;
     background: transparent; color: var(--brand); font-weight: 700; font-size: 14px; }
-  .session-back:active { background: var(--brand-soft); }
+  .session-back:hover, .session-back:active { background: var(--brand-soft); }
+  @media (min-width: 768px) {
+    .session-bar { top: 66px; margin: -26px -28px 0; padding: 10px 28px; }
+    .session-back { font-size: 15px; }
+    .session-prog { font-size: 14px; }
+  }
+  /* Monitor lat: fundalul barei merge până la marginile ferestrei, ca antetul */
+  @media (min-width: 1281px) { .session-bar { border-bottom: 0; box-shadow: 0 0 0 100vmax var(--bg); clip-path: inset(0 -100vmax); } }
   .session-title { min-width: 0; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: 26px; }
   .session-prog { margin-left: auto; font-size: 13px; font-weight: 800; color: var(--text-2); font-variant-numeric: tabular-nums; }
   .continue-card {

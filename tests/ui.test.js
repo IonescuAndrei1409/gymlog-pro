@@ -405,14 +405,71 @@ async function fitReport(page) {
       assert(/75%/.test(abd) && /nelucrat/.test(cv) && /25%/.test(none), items.join(' | '));
       return `${abd} · ${cv} (doar încălzire) · ${none}`;
     });
-    await test('4.3 Desktop: lista de zile și tabelul rămân pe aceeași pagină (neschimbat)', async () => {
+    await test('4.6 Antetul încape la orice lățime de calculator / tabletă (768–1920 px)', async () => {
+      const out = [];
+      for (const w of [768, 820, 849, 899, 900, 960, 1024, 1100, 1151, 1152, 1280, 1920]) {
+        await p2.setViewportSize({ width: w, height: 900 });
+        await p2.waitForTimeout(400);          // graficele se redimensionează puțin după fereastră
+        const r = await p2.evaluate(() => { const c = document.querySelector('#acct-chip').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, chip: c.width > 0 && c.right <= innerWidth }; });
+        if (r.over > 0 || !r.chip) out.push(`${w}px: +${r.over}, buton de cont ${r.chip ? 'vizibil' : 'ascuns'}`);
+      }
+      await p2.setViewportSize({ width: 1280, height: 900 });
+      assert(!out.length, out.join('; '));
+      return '12 lățimi, fără depășire, butonul de cont mereu vizibil';
+    });
+    const deskState = () => p2.evaluate(() => ({ grid: !!document.querySelector('#view-log .tpl-grid'), bar: !!document.querySelector('.session-bar'), list: !!document.querySelector('#ex-list'), cont: !!document.querySelector('.continue-card'), hash: location.hash, fab: !document.querySelector('#fab-root').hidden, title: (document.querySelector('.session-title') || {}).textContent || '' }));
+    await test('4.3 Desktop: apăsarea pe o zi deschide pagina ei separată, fără lista de zile', async () => {
       await p2.click('.tab[data-tab="log"]');
-      await p2.click('.tpl-card[data-id="chest"]');
+      await p2.click('.tpl-card[data-id="legs"]');
       await p2.waitForSelector('#ex-list');
-      const r = await p2.evaluate(() => ({ grid: !!document.querySelector('#view-log .tpl-grid'), bar: !!document.querySelector('.session-bar'), hash: location.hash, fab: !document.querySelector('#fab-root').hidden, cols: getComputedStyle(document.querySelector('.sets-grid')).gridTemplateColumns.split(' ').length }));
+      await p2.waitForTimeout(400);            // animația de intrare a paginii (0,28 s)
+      const r = await deskState();
+      const g = await p2.evaluate(() => { const b = document.querySelector('.session-bar').getBoundingClientRect(); const t = document.querySelector('.topbar').getBoundingClientRect(); return { top: Math.round(b.top), topbar: Math.round(t.bottom), over: document.documentElement.scrollWidth - innerWidth, cols: getComputedStyle(document.querySelector('.sets-grid')).gridTemplateColumns.split(' ').length }; });
       await p2.screenshot({ path: path.join(SHOTS, 'desktop_antrenament.png') });
-      assert(r.grid && !r.bar && r.fab, JSON.stringify(r));
-      return `șabloane + tabel pe aceeași pagină, ${r.cols} serii pe rând, buton plutitor activ`;
+      assert(!r.grid && r.bar && r.fab && r.hash === '#antrenament/sesiune' && r.title === 'Leg Day' && Math.abs(g.top - g.topbar) <= 1 && g.over <= 0, JSON.stringify([r, g]));
+      return `${r.title} pe pagina ei (${r.hash}), ${g.cols} serii pe rând, bara lipită sub antet, buton plutitor activ`;
+    });
+    await test('4.4 Desktop: „← Antrenamente”, Înapoi din browser, alt tab și reîncărcarea păstrează antrenamentul', async () => {
+      await p2.fill('#ex-list [data-ex="0"] [data-set="0"] [data-field="kg"]', '102,5');
+      await p2.click('[data-action="session-back"]');
+      await p2.waitForSelector('.continue-card');
+      const a = await deskState();
+      await p2.screenshot({ path: path.join(SHOTS, 'desktop_lista.png') });
+      await p2.click('.tpl-card[data-id="legs"]');            // aceeași zi → aceeași pagină, fără întrebare
+      await p2.waitForSelector('.session-bar');
+      await p2.goBack();
+      await p2.waitForSelector('.continue-card');
+      const b = await deskState();
+      await p2.click('.continue-card');
+      await p2.waitForSelector('.session-bar');
+      await p2.click('.tab[data-tab="history"]');
+      await p2.waitForTimeout(150);
+      await p2.click('.tab[data-tab="log"]');
+      await p2.waitForSelector('.session-bar');
+      const c = await deskState();
+      await p2.waitForTimeout(400);
+      await p2.reload();
+      await p2.waitForSelector('.session-bar');
+      const v = await p2.inputValue('#ex-list [data-ex="0"] [data-set="0"] [data-field="kg"]');
+      assert(a.grid && a.cont && !a.list && b.grid && b.cont && c.bar && c.hash === '#antrenament/sesiune' && v === '102,5', JSON.stringify([a, b, c, v]));
+      return `lista are cardul „Continuă”; după alt tab și reîncărcare rămâi în antrenament, cu ${v} kg păstrat`;
+    });
+    await test('4.5 Desktop: redimensionarea ferestrei nu te scoate din antrenament; salvarea te duce la listă', async () => {
+      await p2.setViewportSize({ width: 700, height: 900 });
+      await p2.waitForTimeout(200);
+      const n = await deskState();
+      await p2.setViewportSize({ width: 1280, height: 900 });
+      await p2.waitForTimeout(200);
+      const w = await deskState();
+      await p2.fill('#ex-list [data-ex="0"] [data-set="0"] [data-field="reps"]', '8');
+      await p2.click('#ex-list [data-ex="0"] [data-set="0"] [data-action="done"]');
+      const before = await p2.evaluate(() => GymApp.state.workouts.length);
+      await p2.click('#finish-card [data-action="save-workout"]');
+      await p2.waitForSelector('.saved-banner');
+      const s = await deskState();
+      const after = await p2.evaluate(() => GymApp.state.workouts.length);
+      assert(n.bar && w.bar && s.grid && !s.bar && s.hash === '#antrenament' && after === before + 1, JSON.stringify([n, w, s, before, after]));
+      return `700 px și 1280 px: aceeași pagină; după salvare: ${s.hash}, ${before} → ${after} antrenamente`;
     });
     await p2.context().close();
   }
