@@ -103,10 +103,13 @@ const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await
         assert(w.sets[0].reps === 9 && w.sets.every((s) => s.kg > 0 && s.reps > 0) && w.sets.every((s) => !s.done), J(w.sets));
         return `${line.trim().slice(0, 70)} → ${w.sets.map((s) => s.kg + '×' + s.reps).join(', ')} (9 scris de mână a rămas)`;
       });
-      await p.test('A3 RIR se salvează pe serie; „RIR –” îl șterge', async () => {
-        await p.selectOption(F(0, 0, 'rir'), '2'); await p.selectOption(F(0, 1, 'rir'), '0'); await p.selectOption(F(0, 2, 'rir'), '1'); await p.selectOption(F(0, 2, 'rir'), '');
+      await p.test('A3 Repetări în rezervă: se notează la seria bifată, se salvează, „Nu notez” le șterge', async () => {
+        const foot = (s) => p.isVisible(`#ex-list [data-ex="0"] [data-set="${s}"] .cell-foot`);
+        const before = [await foot(0), await foot(1), await foot(2)];                       // telefon: doar seria la care ai ajuns arată rândul de jos
+        for (const [s, ...vals] of [[0, '2'], [1, '0'], [2, '1', '']]) { await p.click(tick(0, s)); for (const v of vals) await p.selectOption(F(0, s, 'rir'), v); }
         const r = (await ex(p, 0)).sets.map((s) => (s.rir === undefined ? null : s.rir));
-        assert(J(r) === '[2,0,null]', J(r)); return J(r);
+        const txt = await p.$$eval('#ex-list [data-ex="0"] .rir-txt', (a) => a.map((x) => x.textContent));
+        assert(J(r) === '[2,0,null]' && J(before) === '[true,false,false]' && txt.join('|') === 'În rezervă: 2|În rezervă: 0|În rezervă?', J({ r, before, txt })); return txt.join(', ');
       });
       await p.test('A4 Trepte de încălzire: calculate, puse în tabel, restul seriei neatins', async () => {
         await p.click(T(0, 'ex-options')); await p.click('[data-action="warm-open"]'); await p.fill('#warm-kg', '100');
@@ -127,7 +130,6 @@ const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await
         return 'interval 12–8 refuzat; nota cu HTML apare ca text';
       });
       await p.test('A6 Salvare, reîncărcare și „Editează”: RIR și treptele rămân', async () => {
-        for (const s of [0, 1, 2]) await p.click(tick(0, s));
         await p.$eval('#finish-card [data-action="save-workout"]', (b) => b.click());
         await p.waitForSelector('.saved-banner');
         await p.reload(); await p.waitForSelector('.tpl-card');
@@ -161,13 +163,14 @@ const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await
         return `A1 bifat → fără pauză, „${l1}”; A2 bifat → pauză, „${l2}”`;
       });
       await p.test('B3 Mutarea unui exercițiu străin între ele desface supersetul; ștergerea nu lasă perechi orfane', async () => {
-        await p.click(T(1, 'ex-down'));
+        const viaMenu = async (i, a) => { await p.click(T(i, 'ex-options')); await p.click(`.modal [data-action="${a}"]`); };   // telefon: ordinea și ștergerea sunt în ⋯
+        await viaMenu(1, 'ex-down'); await p.click('[data-action="modal-close"]');
         const r = await p.evaluate(() => GymApp.state.draft.exercises.map((e) => e.ss || null));
         assert(r.every((x) => x === null), J(r));
         await p.click(T(0, 'ex-options')); await p.click('[data-action="ss-link"][data-dir="1"]');
         await p.click(T(1, 'ex-options')); await p.click('[data-action="ss-link"][data-dir="1"]');
         const three = await p.$$eval('.ex-card .ss-chip', (a) => a.map((x) => x.textContent.trim().slice(-2)));
-        await p.click(T(1, 'ex-remove')); if (await p.$('[data-action="modal-confirm"]')) await p.click('[data-action="modal-confirm"]');
+        await viaMenu(1, 'ex-remove'); if (await p.$('[data-action="modal-confirm"]')) await p.click('[data-action="modal-confirm"]');
         const left = await p.$$eval('.ex-card .ss-chip', (a) => a.map((x) => x.textContent.trim().slice(-2)));
         assert(three.join() === 'A1,A2,A3' && left.join() === 'A1,A2', three + ' / ' + left);
         return '3 exerciții → A1, A2, A3; după ștergerea celui din mijloc → A1, A2';
@@ -263,13 +266,13 @@ const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await
         assert(groups === 13 && rows === 13 && /%/.test(rec) && w1 !== w2, J({ groups, rows, rec, w1, w2 }));
         return `13 grupe pe hartă; „${rec.slice(0, 60)}…”; ${w1} → ${w2}`;
       });
-      await p.test('D2 Graficul: greutate / 1RM estimat / volum, o singură axă la cele noi', async () => {
+      await p.test('D2 Graficul: greutate / maximă estimată / volum, câte unul pe rând, pe o singură axă', async () => {
         const ax = async (v) => { await p.click(`[data-action="progress-metric"][data-v="${v}"]`); return p.evaluate(() => { const c = Chart.getChart('chart-progress'); return { n: c.data.datasets.length, axes: Object.keys(c.scales).filter((k) => k !== 'x').length, last: c.data.datasets[0].data.slice(-1)[0] }; }); };
         await p.selectOption('[data-role="progress-ex"]', 'presa');
         const e = await ax('e1rm'); const v = await ax('vol'); const k = await ax('kg');
         const exp = await p.evaluate(() => { const s = GymStats.progressSeries(GymApp.state.workouts, 'presa', 'all').slice(-1)[0]; return [s.e1rm, Math.round(s.volume)]; });
-        assert(e.axes === 1 && v.axes === 1 && k.axes === 2 && e.last === exp[0] && v.last === exp[1], J({ e, v, k, exp }));
-        return `1RM estimat ${e.last} kg, volum ${v.last} kg`;
+        assert(e.axes === 1 && v.axes === 1 && k.axes === 1 && [e, v, k].every((x) => x.n === 1) && k.last === 170 && e.last === exp[0] && v.last === exp[1], J({ e, v, k, exp }));
+        return `greutate ${k.last} kg, maximă estimată ${e.last} kg, volum ${v.last} kg`;
       });
       await p.test('D3 Obiectiv și recorduri: se deschid și din Progres, fără antrenament în lucru', async () => {
         const g = (await p.textContent('#goals-card .goal-item')).replace(/\s+/g, ' ').trim();
@@ -278,7 +281,7 @@ const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await
         await p.fill('#op-gkg', '150'); await p.fill('#op-greps', '5'); await p.click('[data-action="opt-save"]'); await p.waitForTimeout(150);
         const g2 = (await p.textContent('#goals-card .goal-item')).replace(/\s+/g, ' ').trim();
         await p.click('#pc-card [data-action="records-open"]'); const t = await p.textContent('.modal-body'); await p.click('[data-action="modal-close"]');
-        assert(hidden && /200 kg × 8/.test(g) && /atins pe/.test(g2) && /1RM estimat/.test(t), g + ' | ' + g2);
+        assert(hidden && /200 kg × 8/.test(g) && /atins pe/.test(g2) && /[Mm]aximă estimată/.test(t), g + ' | ' + g2);
         return `„${g.slice(0, 60)}” → „${g2.slice(0, 60)}”`;
       });
       await p.test('D4 Nimic nu depășește lățimea la 320 px (toate paginile + ferestrele noi)', async () => {
@@ -290,9 +293,9 @@ const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await
         await p.click(T(0, 'ex-options')); await chk('opțiuni');
         for (const a of ['swap-open', 'warm-open', 'plates-open', 'records-open']) { await p.click(`.modal [data-action="${a}"]`); await chk(a); await p.click('.modal [data-action="opt-back"]'); }
         await p.click('[data-action="modal-close"]');
-        const cut = await p.evaluate(() => { const cv = document.createElement('canvas').getContext('2d'); return [...document.querySelectorAll('.rest-select, .rir-select')].filter((s) => { const c = getComputedStyle(s); cv.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`; return cv.measureText(s.selectedOptions[0].textContent.trim()).width > s.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) + 0.5; }).length; });
+        const cut = await p.evaluate(() => { const cv = document.createElement('canvas').getContext('2d'); return [...document.querySelectorAll('.gym-pick .select, .rir-txt, .session-title, .dh-day')].filter((e) => e.offsetWidth).filter((s) => { if (s.tagName !== 'SELECT') return s.scrollWidth > s.clientWidth + 1 && s.clientWidth > 0; const c = getComputedStyle(s); cv.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`; return cv.measureText(s.selectedOptions[0].textContent.trim()).width > s.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) + 0.5; }).length; });
         assert(!bad.length && !cut, bad.join(', ') + ' texte tăiate: ' + cut);
-        return '5 pagini + 5 ferestre; selectoarele de pauză și RIR încap';
+        return '5 pagini + 5 ferestre; sala, data și „În rezervă” încap';
       });
       await p.test('D5 Imaginea de distribuit: PNG 1080×1350, creată local', async () => {
         await p.click('.tab[data-tab="history"]'); await p.click('[data-action="share-workout"]'); await p.waitForSelector('.share-img');
@@ -350,7 +353,7 @@ const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await
         const r = await p.evaluate(() => [document.querySelectorAll('.target-line').length, document.querySelectorAll('.rir-select').length]);
         assert(!s.target && !s.rir && s.volMin === 12 && r.join() === '0,0', J(s) + r); return 'fără țintă și RIR în tabel; 30–20 refuzat';
       });
-      await p.test('E5 Săptămână de descărcare: ținta scade 10% și jumătate din serii; se poate opri', async () => {
+      await p.test('E5 Săptămâna mai ușoară: ținta scade 10% și jumătate din serii; se poate opri', async () => {
         await settings(p); await p.click('.switch:has([data-setting="target"])');
         await p.click('#coach-card [data-action="deload-start"]'); await p.click('[data-action="modal-confirm"]');
         await p.click('.tab[data-tab="log"]'); await p.waitForSelector('#view-log.is-active .target-line');
@@ -358,7 +361,7 @@ const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await
         await settings(p); await p.click('#coach-card [data-action="deload-stop"]');
         await p.click('.tab[data-tab="log"]'); await p.waitForSelector('#view-log.is-active .target-line');
         const t2 = (await p.textContent('#ex-list [data-ex="0"] .target-line')).replace(/\s+/g, ' ').trim();
-        assert(/^Descărcare: S1: 110×12\s*\|\s*S2: 120×11 Folosește/.test(t) && /^Ținta de azi/.test(t2), t + ' | ' + t2); return t.slice(0, 60);
+        assert(/^Azi, mai ușor: 110×12\s*\|\s*120×11 Folosește/.test(t) && /^Ținta de azi/.test(t2), t + ' | ' + t2); return t.slice(0, 60);
       });
       await p.context().close();
     },

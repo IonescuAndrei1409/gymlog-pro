@@ -2,7 +2,7 @@
  * GymLog Pro — js/charts.js
  * ---------------------------------------------------------------------
  * Vizualizările Chart.js, adaptate pentru Dark Mode:
- *   • progres pe exercițiu (linie = greutate maximă, bare = repetări totale)
+ *   • progres pe exercițiu (o linie, un singur indicator: greutate, maximă estimată sau volum)
  *   • distribuția pe grupe musculare (donut cu total în centru)
  *   • antrenamente pe săptămână (bare)
  *   • evoluția greutății corporale (linie cu gradient)
@@ -19,8 +19,6 @@
     gold: '#fbbf24',
     text: '#9ba4b8',
     grid: 'rgba(148, 163, 184, 0.10)',
-    bar: 'rgba(148, 163, 184, 0.22)',
-    barHover: 'rgba(148, 163, 184, 0.35)',
     tooltipBg: 'rgba(11, 14, 25, 0.96)',
   };
   const FONT = "'Archivo', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -79,7 +77,8 @@
     };
   }
 
-  /* Plugin: scrie valoarea deasupra fiecărui punct (dataset.valueLabels = true). */
+  /* Plugin: scrie valoarea deasupra punctelor (dataset.valueLabels = true).
+   * dataset.valueAt = doar aceste puncte, în ordinea importanței; o etichetă care ar atinge alta sau ar ieși din grafic se mută / se sare. */
   const valueLabels = {
     id: 'gymValueLabels',
     afterDatasetsDraw(chart) {
@@ -88,16 +87,27 @@
         if (!ds.valueLabels) return;
         const meta = chart.getDatasetMeta(i);
         if (meta.hidden) return;
-        meta.data.forEach((pt, j) => {
+        const boxes = [];
+        const order = ds.valueAt ? Array.from(new Set(ds.valueAt)) : meta.data.map((_, j) => j);
+        order.forEach((j) => {
+          const pt = meta.data[j];
           const v = ds.data[j];
-          if (v === null || v === undefined) return;
+          if (!pt || v === null || v === undefined) return;
           const txt = ds.valueFormat ? ds.valueFormat(v, j) : String(v);
           ctx.save();
-          ctx.font = '700 11px ' + FONT;
+          ctx.font = (ds.valueAt !== undefined ? '700 12px ' : '700 11px ') + FONT;
           ctx.textAlign = 'center';
+          let x = pt.x;
+          if (ds.valueAt !== undefined) {
+            const w = ctx.measureText(txt).width / 2;
+            x = Math.max(w + 2, Math.min(chart.width - w - 2, pt.x));
+            const box = [x - w - 6, x + w + 6, pt.y - 24, pt.y - 8];
+            if (boxes.some((q) => box[0] < q[1] && box[1] > q[0] && box[2] < q[3] && box[3] > q[2])) { ctx.restore(); return; }
+            boxes.push(box);
+          }
           ctx.textBaseline = 'bottom';
           ctx.fillStyle = (ds.valueColors && ds.valueColors[j]) || '#f4f5fa';
-          ctx.fillText(txt, pt.x, pt.y - 10);
+          ctx.fillText(txt, x, pt.y - 10);
           ctx.restore();
         });
       });
@@ -127,104 +137,63 @@
     },
   };
 
-  /* ---------- 1. Progres pe exercițiu ---------- */
-  function renderProgress(canvas, series, opts = {}) {
+  /* ---------- 1. Progres pe exercițiu ----------
+   * Un singur indicator pe o singură axă. points: [{ date, value, label, pr, tip: [rânduri] }].
+   * Recordurile sunt punctele aurii. Atingi oriunde: apare ziua cea mai apropiată, cu dată și rezultat. */
+  function renderIndicator(canvas, points, o) {
     const u = U();
-    const labels = series.map((s) => u.fmtDate(s.date));
-    const maxKg = series.map((s) => s.maxKg);
-    const reps = series.map((s) => s.totalReps);
-    const repsMax = Math.max(...reps, 1);
-    // Scala kg încadrează datele (cu marjă), ca diferențele de câteva kg să se vadă.
-    const lo = Math.min(...maxKg);
-    const hi = Math.max(...maxKg);
-    const span = Math.max(hi - lo, hi * 0.1, 5);
-    const yMin = Math.max(0, Math.floor((lo - span * 0.8) / 5) * 5);
-    const yMax = Math.ceil((hi + span * 0.45) / 5) * 5;
-    // Pe ecrane înguste (telefon) ascundem titlurile axelor, ca să rămână loc pentru grafic.
-    const compact = canvas && canvas.parentElement && canvas.parentElement.clientWidth < 520;
-
+    const values = points.map((p) => p.value);
+    const lo = Math.min(...values);
+    const hi = Math.max(...values);
+    const span = Math.max(hi - lo, hi * 0.08, o.whole ? 2 : 4);      // o diferență mică nu trebuie să pară uriașă
+    const small = points.length <= 5;
+    const best = values.lastIndexOf(hi);
     return mount('progress', canvas, {
-      type: 'bar',
+      type: 'line',
       data: {
-        labels,
-        datasets: [
-          {
-            type: 'line',
-            label: 'Greutate maximă (kg)',
-            data: maxKg,
-            yAxisID: 'y',
-            order: 0,
-            borderColor: COLORS.brand,
-            backgroundColor: gradient('139, 124, 255', 0.32),
-            fill: 'start',
-            tension: 0.35,
-            borderWidth: 3,
-            pointRadius: series.map((s) => (s.isPR ? 8 : 5)),
-            pointHoverRadius: series.map((s) => (s.isPR ? 10 : 7)),
-            pointStyle: series.map((s) => (s.isPR ? 'rectRot' : 'circle')),
-            pointBackgroundColor: series.map((s) => (s.isPR ? COLORS.gold : COLORS.brand)),
-            pointBorderColor: '#0b0e19',
-            pointBorderWidth: 2,
-            valueLabels: true,
-            valueFormat: (v, j) => u.num(v) + ' kg × ' + series[j].topReps,
-            valueColors: series.map((s) => (s.isPR ? COLORS.gold : '#f4f5fa')),
-          },
-          {
-            type: 'bar',
-            label: 'Repetări totale',
-            data: reps,
-            yAxisID: 'y1',
-            order: 1,
-            backgroundColor: COLORS.bar,
-            hoverBackgroundColor: COLORS.barHover,
-            borderRadius: 8,
-            maxBarThickness: 44,
-          },
-        ],
+        labels: points.map((p) => u.fmtDate(p.date)),
+        datasets: [{
+          label: o.label,
+          data: values,
+          borderColor: COLORS.brand,
+          borderWidth: 2.5,
+          tension: 0,
+          fill: false,
+          clip: false,
+          pointRadius: points.map((p) => (p.pr ? 5.5 : points.length > 30 ? 3 : 4.5)),
+          pointHoverRadius: 8,
+          pointBackgroundColor: points.map((p) => (p.pr ? COLORS.gold : COLORS.brand)),
+          pointBorderColor: '#171c2c',
+          pointBorderWidth: 2,
+          pointHoverBorderColor: '#f4f5fa',
+          valueLabels: true,
+          valueAt: small ? null : [points.length - 1, best, 0],      // la multe puncte: ultimul, cel mai bun, primul
+          valueFormat: (v, j) => points[j].label,
+        }],
       },
       options: {
-        layout: { padding: { top: 26, right: 6, left: 2 } },
-        interaction: { mode: 'index', intersect: false },
+        layout: { padding: { top: 24, right: 14, left: 0 } },
+        interaction: { mode: 'nearest', axis: 'x', intersect: false },
         scales: {
-          x: { grid: { display: false }, ticks: { font: { weight: '600' } } },
+          x: { grid: { display: false }, border: { display: false }, offset: points.length < 4, ticks: { maxRotation: 0, autoSkip: true, autoSkipPadding: 18, maxTicksLimit: 7 } },
           y: {
-            position: 'left',
-            beginAtZero: false,
-            min: yMin,
-            max: yMax,
-            title: { display: !compact, text: 'kg (greutate maximă)', font: { size: 11, weight: '600' } },
-            ticks: { callback: (v) => u.num(v) },
-          },
-          y1: {
-            position: 'right',
-            beginAtZero: true,
-            suggestedMax: repsMax * 2.2,
-            grid: { drawOnChartArea: false },
-            title: { display: !compact, text: 'repetări totale', font: { size: 11, weight: '600' } },
+            suggestedMin: Math.max(0, lo - span * 0.35),
+            suggestedMax: hi + span * 0.3,
+            border: { display: false },
+            ticks: { maxTicksLimit: 5, precision: o.whole ? 0 : undefined, callback: (v, i, all) => u.num(v) + (i === all.length - 1 && o.unit ? ' ' + o.unit : '') },
           },
         },
         plugins: {
-          legend: { position: 'bottom' },
+          legend: { display: false },
           tooltip: {
+            displayColors: false,
+            bodySpacing: 5,
             callbacks: {
-              title: (items) => u.fmtDateLong(series[items[0].dataIndex].date),
-              label: (item) => {
-                const s = series[item.dataIndex];
-                return item.dataset.type === 'line'
-                  ? ' Greutate maximă: ' + u.num(s.maxKg) + ' kg × ' + s.topReps + ' rep.'
-                  : ' Repetări totale: ' + s.totalReps;
-              },
-              afterBody: (items) => {
-                const s = series[items[0].dataIndex];
-                const lines = ['Total ridicat: ' + u.num(Math.round(s.volume)) + ' kg'];
-                if (s.gym && s.gym !== 'General') lines.push('Sală: ' + s.gym);
-                if (s.isPR) lines.push('★ Record personal');
-                return lines;
-              },
+              title: (items) => u.fmtDateLong(points[items[0].dataIndex].date),
+              label: (item) => points[item.dataIndex].tip,
             },
           },
         },
-        onClick: opts.onClick,
       },
       plugins: [valueLabels],
     });
@@ -251,7 +220,7 @@
         layout: { padding: 8 },
         plugins: {
           legend: { display: false },
-          gymCenterText: { title: String(dist.total), subtitle: 'serii de lucru' },
+          gymCenterText: { title: String(dist.total), subtitle: 'serii' },
           tooltip: {
             callbacks: {
               label: (item) => {
@@ -319,6 +288,7 @@
       pointBorderColor: '#0b0e19',
       pointBorderWidth: 2,
       valueLabels: points.length <= 14,
+      valueAt: [points.length - 1, 0].concat(points.map((_, j) => j)),      // etichetele care s-ar atinge se sar
       valueFormat: (v) => u.num(v),
       valueColors: points.map(() => o.valueColor),
     }];
@@ -347,10 +317,10 @@
       type: 'line',
       data: { labels: points.map((p) => u.fmtDate(p.date)), datasets },
       options: {
-        layout: { padding: { top: 22, right: 8 } },
+        layout: { padding: { top: 22, right: 14 } },
         scales: {
-          x: { grid: { display: false } },
-          y: Object.assign({ grace: '25%', ticks: { callback: (v) => u.num(v) + ' ' + o.unit } }, yMin !== undefined ? { min: yMin, max: yMax } : {}),
+          x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, autoSkipPadding: 14 } },
+          y: Object.assign({ grace: '25%', ticks: { maxTicksLimit: 6, callback: (v) => u.num(v) + ' ' + o.unit } }, yMin !== undefined ? { min: yMin, max: yMax } : {}),
         },
         plugins: {
           legend: { display: o.target > 0, position: 'bottom' },
@@ -373,18 +343,11 @@
     });
   }
 
-  /* Evoluția 1RM estimat / a volumului: o singură serie, o singură axă (aceeași instanță ca graficul de greutate). */
-  function renderMetric(canvas, points, metric) {
-    return metric === 'e1rm'
-      ? renderTrendLine('progress', canvas, points, { label: '1RM estimat (kg)', unit: 'kg', color: '#b7a9ff', rgb: '183, 169, 255', valueColor: '#ddd6fe' })
-      : renderTrendLine('progress', canvas, points, { label: 'Volum pe ședință (kg)', unit: 'kg', color: '#42bceb', rgb: '66, 188, 235', valueColor: '#bae6fd' });
-  }
-
   function renderMeasure(canvas, series, label) {
     return renderTrendLine('measure', canvas, series, {
       label: label + ' (cm)', unit: 'cm', color: '#42bceb', rgb: '66, 188, 235', valueColor: '#bae6fd',
     });
   }
 
-  global.GymCharts = { init, ready, renderProgress, renderDonut, renderWeekly, renderWeight, renderMeasure, renderMetric, destroyAll };
+  global.GymCharts = { init, ready, renderIndicator, renderDonut, renderWeekly, renderWeight, renderMeasure, destroyAll };
 })(window);

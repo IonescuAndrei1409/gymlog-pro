@@ -424,7 +424,8 @@
 
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
-  /* Setările. exPrefs = preferințe pe exercițiu: { exId: { min, max, step, pin, goalKg, goalReps } }
+  /* Setările. restAuto apare doar când e oprit (false): pauza nu mai pornește singură după o serie.
+   * exPrefs = preferințe pe exercițiu: { exId: { min, max, step, pin, goalKg, goalReps } }
    * (interval de repetări, pas de greutate, notă fixă, obiectiv). Stau în „settings”, deci se
    * sincronizează cu regulile Firestore deja publicate. */
   function defaultSettings() {
@@ -445,7 +446,7 @@
       workouts: [],
       templates: clone(DEFAULT_TEMPLATES),
       customExercises: [],
-      gyms: GYMS.slice(),
+      gyms: ['General'],         // „General” = fără sală notată; restul le adaugă utilizatorul
       profile: { sex: 'M', age: null, height: null, goal: 'hipertrofie', activity: 1.55, targetWeight: null },
       weightLog: [],
       measureTypes: clone(DEFAULT_MEASURES),
@@ -461,6 +462,7 @@
   function createDemoState() {
     const s = createEmptyState();
     s.workouts = clone(REAL_HISTORY);
+    s.gyms = GYMS.slice();
     Object.assign(s.profile, clone(DEMO_PROFILE));
     s.weightLog = clone(DEMO_WEIGHT_LOG);
     return s;

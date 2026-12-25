@@ -237,7 +237,7 @@ const viewsChars = (page) => page.evaluate(() => [...document.querySelectorAll('
     return `„${r.say}”; în Cont: ${who}`;
   });
 
-  await test('A9b Datele tehnicilor noi (RIR, superset, trepte, obiective, CSV) trec de reguli și ajung pe alt dispozitiv', async () => {
+  await test('A9b Datele tehnicilor noi (RIR, superset, trepte, obiective, CSV, sala antrenamentului, pauza oprită) trec de reguli și ajung pe alt dispozitiv', async () => {
     const csv = path.join(SHOTS, '_cont.csv');
     fs.writeFileSync(csv, 'Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE\n2026-05-11 18:30,Push,01:02:00,Bench Press (Barbell),1,100,8,,,,,8\n2026-05-11 18:30,Push,01:02:00,Exercitiul meu secret,1,50,10,,,,,\n');
     await settings(page);
@@ -246,9 +246,11 @@ const viewsChars = (page) => page.evaluate(() => [...document.querySelectorAll('
     await page.click('#csv-apply');
     fs.unlinkSync(csv);
     await page.selectOption('[data-role="week-goal"]', '4');
+    await page.click('.switch:has([data-setting="restAuto"])');
     await page.click('.tab[data-tab="log"]');
     if (!(await page.$('.session-bar'))) await page.click('.tpl-card[data-id="legs"]');
     await page.waitForSelector('.session-bar');
+    await page.selectOption('[data-role="session-gym"]', '__new'); await page.fill('#modal-backdrop input', 'Sala Test'); await page.click('#modal-backdrop .btn-primary');
     const X = (i, a) => `#ex-list [data-ex="${i}"] [data-action="${a}"]`;
     await page.click(X(0, 'ex-options')); await page.click('.modal [data-action="ss-link"][data-dir="1"]');
     await page.click(X(0, 'ex-options')); await page.click('.modal [data-action="warm-open"]'); await page.fill('#warm-kg', '100'); await page.click('#warm-apply');
@@ -263,8 +265,8 @@ const viewsChars = (page) => page.evaluate(() => [...document.querySelectorAll('
     await page.waitForTimeout(1500);
     const pick = () => ({
       status: GymApp.Sync.status,
-      ws: GymApp.state.workouts.map((w) => ({ id: w.id, ex: w.exercises.map((e) => ({ id: e.exId, ss: e.ss || null, warm: e.warmup, sets: e.sets })) })).sort((a, b) => (a.id < b.id ? -1 : 1)),
-      prefs: GymApp.state.settings.exPrefs, goal: GymApp.state.settings.weekGoal, custom: GymApp.state.customExercises.map((e) => [e.name, e.group]),
+      ws: GymApp.state.workouts.map((w) => ({ id: w.id, min: w.durationMin, ex: w.exercises.map((e) => ({ id: e.exId, gym: e.gym, ss: e.ss || null, warm: e.warmup, sets: e.sets })) })).sort((a, b) => (a.id < b.id ? -1 : 1)),
+      prefs: GymApp.state.settings.exPrefs, goal: GymApp.state.settings.weekGoal, restAuto: GymApp.state.settings.restAuto, gyms: GymApp.state.gyms, custom: GymApp.state.customExercises.map((e) => [e.name, e.group]),
     });
     const here = await page.evaluate(pick);
     const c4 = await newContext(browser, { width: 390, height: 844 });
@@ -276,9 +278,9 @@ const viewsChars = (page) => page.evaluate(() => [...document.querySelectorAll('
     await c4.close();
     const sorted = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, q) => { o[q] = x[q]; return o; }, {}) : x));
     const last = here.ws.find((w) => w.ex[0].id === 'presa');
-    assert(last.ex[0].ss && last.ex[0].sets[0].rir === 1 && last.ex[0].warm.drops.length === 2 && here.prefs.presa.goalKg === 200, JSON.stringify(last));
+    assert(last.ex[0].ss && last.ex[0].sets[0].rir === 1 && last.ex[0].warm.drops.length === 2 && here.prefs.presa.goalKg === 200 && last.min >= 1 && last.ex.every((e) => e.gym === 'Sala Test') && here.restAuto === false && here.gyms.includes('Sala Test'), JSON.stringify(last));
     assert(sorted({ ...here, status: 0 }) === sorted({ ...there, status: 0 }), 'diferă:\n' + sorted(here) + '\n' + sorted(there));
-    return `3 antrenamente (1 din CSV), superset, RIR, 3 trepte de încălzire, obiectiv, ${here.custom.length} exercițiu nou: identice pe al doilea dispozitiv`;
+    return `3 antrenamente (1 din CSV), superset, RIR, 3 trepte de încălzire, obiectiv, ${here.custom.length} exercițiu nou, sala, durata și pauza oprită: identice pe al doilea dispozitiv`;
   });
 
   await test('A10 Ieșire din cont în alt tab / sesiune revocată → aplicația se blochează imediat', async () => {

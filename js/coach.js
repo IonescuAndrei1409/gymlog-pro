@@ -45,8 +45,9 @@
   /* Greutățile folosite deja la un exercițiu într-o sală (= cele care sigur există acolo). */
   function knownWeights(workouts, exId, gym) {
     const set = new Set();
+    const same = St.gymMatcher(workouts, exId);
     workouts.forEach((w) => w.exercises.forEach((e) => {
-      if (e.exId !== exId || (e.gym || 'General') !== gym) return;
+      if (e.exId !== exId || !same(e.gym, gym)) return;
       e.sets.forEach((s) => { if (s.kg > 0) set.add(s.kg); });
     }));
     return Array.from(set).sort((a, b) => a - b);
@@ -89,12 +90,12 @@
         if (!s || n >= keep) return null;
         n += 1;
         return { kg: s.kg > 0 ? roundTo(s.kg * 0.9, step) : 0, reps: Math.min(s.reps, max), change: 'deload' };
-      }), `Săptămână de descărcare: −10% greutate și ${U.plural(keep, 'serie', 'serii')} în loc de ${valid.length}.`);
+      }), `Săptămână mai ușoară: 10% mai puțin și ${U.plural(keep, 'serie', 'serii')} în loc de ${valid.length}.`);
     }
     const gap = daysBetween(ref.workout.date, today);
     if (gap > BREAK_DAYS) {
       return wrap('repeat', sets.map((s) => (s ? { kg: s.kg, reps: s.reps, change: 'same' } : null)),
-        `Au trecut ${U.plural(gap, 'zi', 'zile')} — repetă valorile de data trecută înainte să crești.`);
+        `Au trecut ${U.plural(gap, 'zi', 'zile')}: repetă valorile de data trecută înainte să crești.`);
     }
     const bw = valid.every((s) => !(s.kg > 0));
     const straight = valid.every((s) => s.kg === valid[0].kg);
@@ -104,25 +105,26 @@
 
     if (bw) {
       return wrap('progress', sets.map((s) => (s ? (s.reps >= max ? { kg: 0, reps: s.reps + repStep, change: 'reps' } : { kg: 0, reps: bump(s), change: 'reps' }) : null)),
-        allTop ? `Ai atins ${max} ${unit} la toate seriile — adaugă repetări sau greutate.` : `La liber: +${repStep} ${unit} pe serie, până la ${max}.`);
+        allTop ? `Ai ajuns la ${max} ${unit} la toate seriile: adaugă repetări sau greutate.` : `Fără greutate: +${repStep} ${unit} pe serie, până la ${max}.`);
     }
     if (straight) {
       if (allTop) {
         return wrap('progress', sets.map((s) => (s ? raise(s) : null)),
-          `Ai atins ${max} ${unit} la toate seriile → crește greutatea și revino la ${min} ${unit}`);
+          `Ai ajuns la ${max} ${unit} la toate seriile: crește greutatea și revino la ${min} ${unit}`);
       }
       return wrap('progress', sets.map((s) => (s ? (s.reps >= max ? { kg: s.kg, reps: s.reps, change: 'same' } : { kg: s.kg, reps: bump(s), change: 'reps' }) : null)),
         `Aceeași greutate, mai multe repetări: când ajungi la ${max} la toate seriile, crești greutatea.`);
     }
     return wrap('progress', sets.map((s) => (s ? (s.reps >= max ? raise(s) : { kg: s.kg, reps: bump(s), change: 'reps' }) : null)),
-      `Greutăți diferite pe serii: fiecare serie urcă repetările până la ${max}, apoi greutatea.`);
+      `La fiecare serie crești întâi repetările până la ${max}, apoi greutatea.`);
   }
 
   /* =================== Stagnare ===================
    * Câte sesiuni la rând (aceeași sală) au trecut fără să depășești cel mai bun rezultat. */
   const PLATEAU_SESSIONS = 3;
-  function plateau(workouts, exId, gym) {
-    const list = (St.buildIndex(workouts).get(exId) || []).filter((e) => e.hasWork && e.gym === gym);
+  function plateau(workouts, exId, gym, asSession) {
+    const same = St.gymMatcher(workouts, exId, asSession);
+    const list = (St.buildIndex(workouts).get(exId) || []).filter((e) => e.hasWork && same(e.gym, gym));
     let best = null; let since = 0;
     list.forEach((e) => {
       const better = !best || e.score > best.score * 1.004 || e.totalReps > best.totalReps && e.top.kg >= best.top.kg;
@@ -253,10 +255,11 @@
 
   /* =================== Recorduri =================== */
   /* Cele mai bune valori la un exercițiu (gym = null → toate sălile). */
-  function records(workouts, exId, gym) {
+  function records(workouts, exId, gym, asSession) {
+    const same = St.gymMatcher(workouts, exId, asSession);
     const r = { kg: null, e1rm: null, setVol: null, sessionVol: null, byReps: new Map(), sessions: 0 };
     St.sortedWorkouts(workouts).forEach((w) => w.exercises.forEach((e) => {
-      if (e.exId !== exId || (gym && (e.gym || 'General') !== gym) || !St.hasWork(e)) return;
+      if (e.exId !== exId || (gym && !same(e.gym, gym)) || !St.hasWork(e)) return;
       r.sessions += 1;
       const vol = St.volume(e);
       if (vol > 0 && (!r.sessionVol || vol > r.sessionVol.value)) r.sessionVol = { value: vol, date: w.date };
@@ -284,7 +287,7 @@
     const out = [];
     workout.exercises.forEach((e) => {
       if (!St.hasWork(e)) return;
-      const old = records(before, e.exId, e.gym || 'General');
+      const old = records(before, e.exId, e.gym || 'General', St.sessionGym(workout) === e.gym ? e.gym : null);
       if (!old.sessions) return;
       const est = St.bestE1rm(e);
       if (est !== null && old.e1rm && est > round(old.e1rm.value, 1)) out.push({ exId: e.exId, type: 'e1rm', value: est, prev: round(old.e1rm.value, 1) });

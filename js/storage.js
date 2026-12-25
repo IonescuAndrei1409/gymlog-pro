@@ -198,8 +198,9 @@
       .slice(0, 300)
       .map((e) => ({ id: e.id, name: e.name.trim().slice(0, LIMITS.name), muscle: str(e.muscle, LIMITS.label), group: global.GymData.resolveGroup(e.group, e.name), bodyweight: !!e.bodyweight, custom: true }));
 
+    // Datele vechi fără listă primesc sălile de atunci; dacă lista există, o respectăm (o sală ștearsă rămâne ștearsă).
     const gyms = Array.isArray(s.gyms) ? s.gyms : [];
-    out.gyms = Array.from(new Set([...global.GymData.GYMS, ...gyms.filter((g) => typeof g === 'string' && g.trim()).map((g) => g.trim().slice(0, LIMITS.gym))])).slice(0, 50);
+    out.gyms = Array.from(new Set([...(Array.isArray(s.gyms) ? ['General'] : global.GymData.GYMS), ...gyms.filter((g) => typeof g === 'string' && g.trim()).map((g) => g.trim().slice(0, LIMITS.gym))])).slice(0, 50);
 
     const p = s.profile && typeof s.profile === 'object' ? s.profile : {};
     out.profile.sex = p.sex === 'F' ? 'F' : 'M';
@@ -243,6 +244,7 @@
     if (rest >= 15 && rest <= 600) out.settings.restSeconds = rest;
     if (typeof st.sound === 'boolean') out.settings.sound = st.sound;
     ['fabMin', 'rir', 'target', 'wakeLock'].forEach((k) => { if (typeof st[k] === 'boolean') out.settings[k] = st[k]; });
+    if (st.restAuto === false) out.settings.restAuto = false;
     const wg = inRange(st.weekGoal, 1, 7); if (wg !== null) out.settings.weekGoal = Math.round(wg);
     const vMin = inRange(st.volMin, 1, 40); const vMax = inRange(st.volMax, 2, 60);
     if (vMin !== null && vMax !== null && vMin < vMax) { out.settings.volMin = Math.round(vMin); out.settings.volMax = Math.round(vMax); }
@@ -269,6 +271,9 @@
     if (out.draft) {
       out.draft.exercises.forEach((e) => { if (!e.warmup) e.warmup = { kg: null, reps: null, bw: false, done: false }; });
       if (!s.draft.id) out.draft.id = null;
+      // Doar cât antrenamentul e în lucru: sala aleasă, ora de început, ultima serie, întreruperile lungi (ms).
+      if (typeof s.draft.gym === 'string' && s.draft.gym.trim() && s.draft.gym !== 'General') out.draft.gym = s.draft.gym.slice(0, LIMITS.gym);
+      ['startedAt', 'lastAt', 'idle'].forEach((k) => { const n = num(s.draft[k]); if (n > 0) out.draft[k] = n; });
     }
     out.schema = SCHEMA;
     return out;

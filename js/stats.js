@@ -148,6 +148,45 @@
     return idx;
   }
 
+  /* =================== Săli ===================
+   * Sala se notează la fiecare exercițiu (`gym`), dar se alege o singură dată, pe antrenament.
+   * Sala unui antrenament = cea pe care o au mai mult de jumătate dintre exerciții, cel puțin două (sau null). */
+  function sessionGym(w) {
+    const n = new Map();
+    (w.exercises || []).forEach((e) => { const g = e.gym || 'General'; if (g !== 'General') n.set(g, (n.get(g) || 0) + 1); });
+    for (const [g, c] of n) if (c > 1 && c * 2 > w.exercises.length) return g;
+    return null;
+  }
+  /* Pentru un exercițiu: sală → a apărut prima dată ca sală a întregului antrenament (true) sau
+   * ca etichetă pusă doar la acest exercițiu, adică un aparat anume (false).
+   * Un antrenament cu un singur exercițiu nu spune care din două e, așa că decide restul istoricului. */
+  const sessionGyms = (workouts) => new Set(workouts.map(sessionGym).filter(Boolean));
+  function gymKinds(workouts, exId, places) {
+    const kinds = new Map();
+    const all = places || sessionGyms(workouts);
+    for (const w of sortedWorkouts(workouts)) {
+      for (const wex of w.exercises) {
+        const g = wex.gym || 'General';
+        if (wex.exId === exId && g !== 'General' && !kinds.has(g)) kinds.set(g, w.exercises.length === 1 ? all.has(g) : sessionGym(w) === g);
+      }
+    }
+    return kinds;
+  }
+  /* Ce sesiuni se compară între ele la un exercițiu (țintă, record, „ultima dată”):
+   *   – cele din aceeași sală;
+   *   – cele fără sală notată („General”) cu cele din orice sală aleasă pentru tot antrenamentul:
+   *     istoricul de dinainte să alegi o sală continuă, nu o ia de la zero.
+   * Un aparat etichetat separat se compară doar cu el însuși, ca până acum.
+   * asSession = sala antrenamentului în lucru, care încă nu apare în istoric. */
+  function gymMatcher(workouts, exId, asSession, places) {
+    const kinds = gymKinds(workouts, exId, places);
+    if (asSession && asSession !== 'General' && !kinds.has(asSession)) kinds.set(asSession, true);
+    return (a, b) => {
+      const x = a || 'General'; const y = b || 'General';
+      return x === y || (x === 'General' && kinds.get(y) === true) || (y === 'General' && kinds.get(x) === true);
+    };
+  }
+
   /* =================== Recorduri personale (PR) ===================
    * Pentru fiecare exercițiu + sală, în ordine cronologică:
    *   – prima sesiune = reperul (nu e PR)
@@ -155,12 +194,15 @@
    *   – PR de repetări: aceeași greutate maximă, dar mai multe repetări */
   function detectPRs(workouts) {
     const list = [];
+    const places = sessionGyms(workouts);
     for (const [exId, entries] of buildIndex(workouts)) {
-      const best = new Map(); // gym → { kg, reps }
+      const best = new Map(); // sală → { kg, reps }
+      const same = entries.some((e) => e.gym !== 'General') ? gymMatcher(workouts, exId, null, places) : () => true;
       for (const e of entries) {
         if (!e.hasWork) continue;
-        const prev = best.get(e.gym);
         const t = e.top;
+        let prev = null;
+        for (const [g, b] of best) if (same(g, e.gym) && (!prev || b.kg > prev.kg || (b.kg === prev.kg && b.reps > prev.reps))) prev = b;
         if (!prev) { best.set(e.gym, { kg: t.kg, reps: t.reps }); continue; }
         let pr = null;
         if (t.kg > prev.kg) pr = { type: 'kg', delta: round(t.kg - prev.kg) };
@@ -175,12 +217,13 @@
   }
 
   /* Cel mai bun rezultat de până acum (pentru badge-ul "Record!" în timpul antrenamentului). */
-  function recordFor(workouts, exId, gym, excludeId) {
+  function recordFor(workouts, exId, gym, excludeId, asSession) {
     let rec = null;
+    const same = gymMatcher(workouts, exId, asSession);
     for (const w of workouts) {
       if (w.id === excludeId) continue;
       for (const wex of w.exercises) {
-        if (wex.exId !== exId || (wex.gym || 'General') !== gym) continue;
+        if (wex.exId !== exId || !same(wex.gym, gym)) continue;
         const t = topSet(wex);
         if (t && (!rec || t.kg > rec.kg || (t.kg === rec.kg && t.reps > rec.reps))) rec = { kg: t.kg, reps: t.reps, date: w.date };
       }
@@ -192,15 +235,16 @@
    * Caută cea mai recentă sesiune a exercițiului care trece filtrul `pred`.
    * Preferă aceeași sală; dacă nu există, întoarce ultima sesiune din orice sală
    * (marcată cu sameGym:false, ca UI-ul să avertizeze). */
-  function lastReference(workouts, exId, gym, pred, requireWork) {
+  function lastReference(workouts, exId, gym, pred, requireWork, asSession) {
     const desc = sortedWorkouts(workouts).reverse();
+    const same = gymMatcher(workouts, exId, asSession);
     let anyGym = null;
     for (const w of desc) {
       if (pred && !pred(w)) continue;
       for (const wex of w.exercises) {
         if (wex.exId !== exId) continue;
         if (requireWork ? !hasWork(wex) : !hasAnyData(wex)) continue;
-        if ((wex.gym || 'General') === (gym || 'General')) return { workout: w, wex, sameGym: true };
+        if (same(wex.gym, gym)) return { workout: w, wex, sameGym: true };
         if (!anyGym) anyGym = { workout: w, wex, sameGym: false };
       }
     }
@@ -212,6 +256,12 @@
     const desc = sortedWorkouts(workouts).reverse();
     for (const w of desc) for (const wex of w.exercises) if (wex.exId === exId) return wex.gym || 'General';
     return 'General';
+  }
+
+  /* Sala unui exercițiu când antrenamentul nu are una: rămâne doar eticheta pusă separat unui aparat. */
+  function ownGymFor(workouts, exId) {
+    const g = lastGymFor(workouts, exId);
+    return g !== 'General' && gymKinds(workouts, exId).get(g) === false ? g : 'General';
   }
 
   /* Compară două serii { kg, reps } → diferențe + verdict up / same / down. */
@@ -267,6 +317,34 @@
       }));
   }
 
+  /* Reperul „acum o lună”: valoarea anterioară cea mai apropiată de 30 de zile înaintea ultimei. */
+  function monthBase(list) {
+    const last = list[list.length - 1];
+    return list.slice(0, -1).reduce((b, s) => {
+      const d = Math.abs(daysBetween(s.date, last.date) - 30);
+      return !b || d < b.d ? { s, d } : b;
+    }, null).s;
+  }
+  const agoText = (span) => (span >= 25 && span <= 38 ? 'acum o lună' : span < 25 ? 'acum ' + util.plural(span, 'zi', 'zile') : 'acum ' + util.plural(Math.round(span / 7), 'săptămână', 'săptămâni'));
+
+  /* Rezumatul unui singur indicator (greutate, maximă estimată, volum).
+   * points: [{ date, value, reps? }] în ordinea datei; tol = diferența relativă sub care spunem „la fel”.
+   * La aceeași valoare decid repetările, dacă există. */
+  function indicatorSummary(points, tol = 0) {
+    if (!points.length) return null;
+    const last = points[points.length - 1];
+    const best = points.reduce((b, p) => (!b || p.value > b.value || (p.value === b.value && (p.reps || 0) > (b.reps || 0)) ? p : b), null);
+    const out = { count: points.length, first: points[0], last, best, verdict: 'new' };
+    if (points.length < 2) return out;
+    const base = monthBase(points);
+    const d = round(last.value - base.value);
+    const dReps = isNum(last.reps) && isNum(base.reps) ? last.reps - base.reps : 0;
+    const same = Math.abs(d) <= Math.abs(base.value) * tol;
+    Object.assign(out, { base, d: same ? 0 : d, dReps, ago: agoText(daysBetween(base.date, last.date)), total: round(last.value - points[0].value) });
+    out.verdict = !same ? (d > 0 ? 'up' : 'down') : dReps > 0 ? 'up' : dReps < 0 ? 'down' : 'same';
+    return out;
+  }
+
   /* Rezumat în cuvinte simple (HTML cu <b> și clase de culoare). */
   function progressSummary(series) {
     if (!series.length) return null;
@@ -278,18 +356,12 @@
 
     if (series.length < 2) {
       out.verdict = 'new';
-      out.lines.push('Ai o singură sesiune înregistrată (' + fmtDate(last.date) + ': <b>' + util.pair(last.maxKg, last.topReps) + '</b>). Mai adaugă una și îți arăt cum progresezi.');
+      out.lines.push('Ai un singur antrenament (' + fmtDate(last.date) + ': <b>' + util.pair(last.maxKg, last.topReps) + '</b>). După următorul vezi cum progresezi.');
       return out;
     }
 
-    // Reperul "acum o lună": sesiunea anterioară cea mai apropiată de 30 de zile în urmă.
-    const prev = series.slice(0, -1);
-    const base = prev.reduce((b, s) => {
-      const d = Math.abs(daysBetween(s.date, last.date) - 30);
-      return !b || d < b.d ? { s, d } : b;
-    }, null).s;
-    const span = daysBetween(base.date, last.date);
-    const ago = span >= 25 && span <= 38 ? 'acum o lună' : span < 25 ? 'acum ' + util.plural(span, 'zi', 'zile') : 'acum ' + util.plural(Math.round(span / 7), 'săptămână', 'săptămâni');
+    const base = monthBase(series);
+    const ago = agoText(daysBetween(base.date, last.date));
 
     const dKg = round(last.maxKg - base.maxKg);
     const dTot = last.totalReps - base.totalReps;
@@ -304,14 +376,14 @@
         : 'cu același număr total de repetări';
     out.lines.push(s1 + ' ' + s2 + ', față de <b>' + fmtDate(base.date) + '</b> (' + ago + ').');
 
-    if (dKg === 0 && dTop > 0) out.lines.push('La ' + num(last.maxKg) + ' kg ai reușit <b>' + last.topReps + ' repetări</b> (înainte: ' + base.topReps + ') — ești mai puternic, chiar dacă greutatea e aceeași.');
-    if (dKg === 0 && dTop < 0) out.lines.push('La ' + num(last.maxKg) + ' kg ai făcut ' + last.topReps + ' repetări (înainte: ' + base.topReps + '). Se poate datora oboselii — încearcă din nou cu pauze puțin mai lungi.');
-    if (dKg > 0 && dTop < 0) out.lines.push('E normal să faci mai puține repetări când crești greutatea — următorul pas e să urci repetările la ' + num(last.maxKg) + ' kg.');
+    if (dKg === 0 && dTop > 0) out.lines.push('La ' + num(last.maxKg) + ' kg ai reușit <b>' + last.topReps + ' repetări</b> (înainte: ' + base.topReps + '): ești mai puternic, chiar dacă greutatea e aceeași.');
+    if (dKg === 0 && dTop < 0) out.lines.push('La ' + num(last.maxKg) + ' kg ai făcut ' + last.topReps + ' repetări (înainte: ' + base.topReps + '). Poate fi doar oboseală: încearcă din nou, cu pauze puțin mai lungi.');
+    if (dKg > 0 && dTop < 0) out.lines.push('E normal să faci mai puține repetări când crești greutatea. Următorul pas: mai multe repetări la ' + num(last.maxKg) + ' kg.');
 
     const first = series[0];
     if (first !== base) {
       const fk = round(last.maxKg - first.maxKg);
-      out.lines.push('De la prima înregistrare (' + fmtDate(first.date) + '): ' + (fk > 0 ? up('+' + num(fk) + ' kg') : fk < 0 ? down('−' + num(-fk) + ' kg') : '<b>aceeași greutate</b>') + ' la greutatea maximă.');
+      out.lines.push('De la primul antrenament (' + fmtDate(first.date) + '): ' + (fk > 0 ? up('+' + num(fk) + ' kg') : fk < 0 ? down('−' + num(-fk) + ' kg') : '<b>aceeași greutate</b>') + ' la greutatea maximă.');
     }
 
     const rel = base.score ? (last.score - base.score) / base.score : 0;
@@ -323,9 +395,11 @@
   /* =================== KPI-uri =================== */
   function biggestProgress(workouts) {
     let best = null;
+    const places = sessionGyms(workouts);
     for (const [exId, entries] of buildIndex(workouts)) {
       const byGym = new Map();
-      for (const e of entries) if (e.hasWork) { if (!byGym.has(e.gym)) byGym.set(e.gym, []); byGym.get(e.gym).push(e); }
+      const same = entries.some((e) => e.gym !== 'General') ? gymMatcher(workouts, exId, null, places) : () => true;
+      for (const e of entries) if (e.hasWork && !byGym.has(e.gym)) byGym.set(e.gym, entries.filter((x) => x.hasWork && same(x.gym, e.gym)));
       for (const [gym, list] of byGym) {
         if (list.length < 2) continue;
         const a = list[0];
@@ -445,15 +519,15 @@
 
   /* =================== Corp: IMC & calorii =================== */
   const GOALS = {
-    hipertrofie: { label: 'Hipertrofie', delta: 300, protein: 1.8, short: 'masă musculară' },
+    hipertrofie: { label: 'Masă musculară', delta: 300, protein: 1.8, short: 'masă musculară' },
     forta:       { label: 'Forță',       delta: 200, protein: 1.8, short: 'forță' },
-    definire:    { label: 'Definire',    delta: -400, protein: 2.2, short: 'definire' },
+    definire:    { label: 'Slăbire',     delta: -400, protein: 2.2, short: 'slăbire' },
   };
   const ACTIVITY = [
-    { v: 1.2,   label: 'Sedentar — birou, fără sport' },
-    { v: 1.375, label: 'Ușor activ — 1–2 antrenamente / săpt.' },
-    { v: 1.55,  label: 'Moderat — 3–4 antrenamente / săpt.' },
-    { v: 1.725, label: 'Foarte activ — 5–6 antrenamente / săpt.' },
+    { v: 1.2,   label: 'Puțin activ: birou, fără sport' },
+    { v: 1.375, label: 'Ușor activ: 1–2 antrenamente pe săptămână' },
+    { v: 1.55,  label: 'Activ: 3–4 antrenamente pe săptămână' },
+    { v: 1.725, label: 'Foarte activ: 5–6 antrenamente pe săptămână' },
   ];
 
   function bmi(heightCm, kg) {
@@ -489,14 +563,14 @@
     let status = 'ok';
     let advice;
     if (goal === 'definire') {
-      if (perWeek <= -0.2 && perWeek >= -0.8) advice = 'Slăbești într-un ritm sănătos pentru definire.';
+      if (perWeek <= -0.2 && perWeek >= -0.8) advice = 'Slăbești într-un ritm sănătos.';
       else if (perWeek < -0.8) { status = 'warn'; advice = 'Scazi destul de repede — atenție să nu pierzi și masă musculară.'; }
       else { status = 'warn'; advice = 'Greutatea nu scade — redu puțin caloriile sau crește activitatea.'; }
     } else if (goal === 'forta') {
       advice = Math.abs(perWeek) <= 0.4 ? 'Greutate stabilă — perfect pentru antrenamentul de forță.' : 'Greutatea se schimbă vizibil; la forță contează mai ales progresul la sală.';
     } else {
       if (perWeek >= 0.1 && perWeek <= 0.5) advice = 'Crești într-un ritm bun pentru masă musculară (ideal: 0,1–0,5 kg pe săptămână).';
-      else if (perWeek > 0.5) { status = 'warn'; advice = 'Crești destul de repede — o parte poate fi grăsime. Redu puțin surplusul.'; }
+      else if (perWeek > 0.5) { status = 'warn'; advice = 'Crești destul de repede, iar o parte poate fi grăsime. Mănâncă puțin mai puțin.'; }
       else { status = 'warn'; advice = 'Greutatea nu crește — pentru masă musculară mănâncă puțin mai mult.'; }
     }
     return { first: a, last: b, diff, perWeek, status, advice };
@@ -508,10 +582,12 @@
   function prHistory(workouts, exId, gymFilter) {
     const entries = (buildIndex(workouts).get(exId) || []).filter((e) => e.hasWork);
     const out = [];
+    const same = gymMatcher(workouts, exId);
     const seenGym = new Set();
     for (const e of entries) {
-      if (seenGym.has(e.gym)) continue;
+      const known = [...seenGym].some((g) => same(g, e.gym));
       seenGym.add(e.gym);
+      if (known) continue;                     // continuă un istoric existent, nu e un reper nou
       out.push({ type: 'base', date: e.date, gym: e.gym, kg: e.top.kg, reps: e.top.reps, workoutId: e.workoutId });
     }
     detectPRs(workouts).filter((p) => p.exId === exId).forEach((p) => {
@@ -553,8 +629,9 @@
     GOALS, ACTIVITY,
     workSets, hasWork, hasAnyData, topSet, totalReps, volume, score, e1rm, bestE1rm,
     workoutVolume, workoutSetCount, sortedWorkouts, buildIndex,
+    sessionGym, gymMatcher, ownGymFor,
     detectPRs, recordFor, lastReference, lastGymFor, compareSets, compareWorkout,
-    gymsFor, progressSeries, progressSummary, biggestProgress, kpis,
+    gymsFor, progressSeries, progressSummary, indicatorSummary, biggestProgress, kpis,
     monthSummary, groupDistribution, weeklyCounts,
     bmi, calories, weightTrend,
     prHistory, targetEta, measureSeries,

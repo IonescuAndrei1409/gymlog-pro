@@ -251,7 +251,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     }),
     test('L10 Calculator, Progres: totul deschis, pe coloane, fără butoane de restrângere; revine corect din fereastră îngustă', async () => {
       const out = await each(PCS, 'progress', async (p, w) => {
-        const look = () => p.evaluate(() => ({ btn: [...document.querySelectorAll('.fold-btn, .fold-brief')].filter((e) => e.offsetWidth).length, hidden: [...document.querySelectorAll('.fold > *:not(.fold-btn)')].filter((e) => !e.offsetWidth).length, cols: new Set(['pc-card', 'cmp-card'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().top))).size, charts: ['chart-progress', 'chart-donut', 'chart-weekly'].filter((id) => !Chart.getChart(id)) }));
+        const look = () => p.evaluate(() => ({ btn: [...document.querySelectorAll('.fold-btn, .fold-brief')].filter((e) => e.offsetWidth).length, hidden: [...document.querySelectorAll('.fold > *:not(.fold-btn)')].filter((e) => !e.offsetWidth).length, cols: new Set(['muscle-card', 'cmp-card'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().top))).size, charts: ['chart-progress', 'chart-donut', 'chart-weekly'].filter((id) => !Chart.getChart(id)) }));
         const good = (r) => !r.btn && !r.hidden && r.cols === 1 && !r.charts.length;
         const a = await look(); assert(good(a), JSON.stringify(a));
         await p.setViewportSize({ width: 600, height: 800 }); await p.waitForTimeout(400); await p.setViewportSize({ width: w, height: 800 }); await p.waitForTimeout(900);

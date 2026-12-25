@@ -636,7 +636,7 @@ async function fitReport(page) {
       assert(!out.length && tabs.join() === 'Antrenament,Istoric,Progres,Corp,Cont', out.join('; ') + tabs); return `5 lățimi; jos: ${tabs.join(' · ')}`;
     });
     await test('8.6 Cont: fiecare rând deschide doar partea lui din Setări, iar înapoi duce unde erai', async () => {
-      const bad = []; const shown = () => p5.$$eval('.settings-grid > .card', (a) => a.filter((x) => x.offsetHeight).map((x) => x.id));
+      const bad = []; const shown = () => p5.$$eval('.settings-grid .card', (a) => a.filter((x) => x.offsetHeight).map((x) => x.id));
       await p5.click('.tab[data-tab="account"]'); const rows = await p5.$$eval('.menu-row', (a) => a.map((x) => x.dataset.focus));
       for (const f of rows) {
         await p5.click(`.menu-row[data-focus="${f}"]`); await p5.waitForSelector(`#view-settings.is-active #${f}`);
