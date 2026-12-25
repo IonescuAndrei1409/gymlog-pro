@@ -84,7 +84,7 @@ Aplicația e o **PWA**. O deschizi o singură dată de pe link-ul `https` și o 
 ## Arhitectură
 
 ```
-TEMA_TPI/
+1_Aplicatie/                (repository-ul gymlog-pro)
 ├── index.html              structura paginii: antet + navigație + chip de cont, 5 secțiuni, cronometrul, scripturile
 ├── css/style.css           design system Dark Mode: tokenuri de culoare + componente + adaptare mobil
 ├── js/
@@ -102,11 +102,17 @@ TEMA_TPI/
 ├── manifest.webmanifest    nume, iconițe, culori → aplicația se poate instala pe telefon
 ├── icons/                  iconițele aplicației + codul QR
 ├── firestore.rules         regulile de securitate Firestore (se publică din Firebase Console)
-├── tests/                  teste automate: ui, coach, coach-ui, rules, account
-├── screenshots_prezentare/ capture.js (Playwright, 7 capturi) + deck/ (generatorul prezentării)
-├── README.md
-├── PREZENTARE_NOTE.md      notițe pentru slide-uri
-└── GymLog_Pro_Prezentare_TPI_v3.pptx   prezentarea (12 slide-uri + bibliografie, cu note pentru vorbitor)
+├── tests/                  teste automate: ui, coach, coach-ui, update, rules, account
+└── README.md
+```
+
+Prezentarea stă alături, în afara repository-ului:
+
+```
+2_Prezentare/
+├── GymLog_Pro_Prezentare_TPI_v3.pptx   prezentarea (12 slide-uri + bibliografie, cu note pentru vorbitor)
+├── PREZENTARE_NOTE.md                  notițe pentru slide-uri
+└── screenshots_prezentare/             capture.js (Playwright, 7 capturi) + deck/ (generatorul prezentării)
 ```
 
 Ordinea scripturilor contează: `data → storage → stats → coach → visuals → charts → firebase-config → auth-sync → app`.
@@ -130,7 +136,7 @@ Testele automate sunt în `tests/` și rulează pe un server local, cu date de t
 | `tests/account.test.js` | cont nou cu username, salutul, sincronizarea, ieșirea din cont, username ocupat, cont fără username, sesiune revocată | Firebase Emulator Suite |
 
 ```powershell
-node tests/ui.test.js <cale>\node_modules\playwright
+node tests/ui.test.js ..\2_Prezentare\screenshots_prezentare\node_modules\playwright
 ```
 
 Teste anterioare:
@@ -154,7 +160,7 @@ Teste anterioare:
 ## Screenshot-uri și prezentare
 
 ```powershell
-cd screenshots_prezentare
+cd ..\2_Prezentare\screenshots_prezentare
 npm install
 npm run capture
 ```
