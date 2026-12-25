@@ -25,7 +25,7 @@
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
-  const APP_VERSION = '2.3.0';
+  const APP_VERSION = '2.3.1';
   const BASE_TITLE = document.title;
   let state = null;
   let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
@@ -915,10 +915,18 @@
     return d.exercises.some((e) => isNum(e.warmup.reps) || isNum(e.warmup.kg) || e.note || e.sets.some((s) => isNum(s.kg) || isNum(s.reps)));
   }
 
+  /* Singurul loc prin care antrenamentul în lucru începe, se înlocuiește sau se termină (null).
+   * Cronometrul de pauză ține de sesiune: se oprește odată cu ea. Dacă doar ieși din pagina ei
+   * (la lista de antrenamente, în Istoric), sesiunea continuă și pauza la fel. */
+  function setDraft(d) {
+    state.draft = d;
+    if (Timer.isOpen()) Timer.close();
+  }
+
   function createDraft({ templateId, title, items, date }) {
     clearCaches();
     lastSaved = null;
-    state.draft = { id: null, editingId: null, date: date || U.today(), templateId, title, tags: [], note: '', exercises: [], createdAt: Date.now() };
+    setDraft({ id: null, editingId: null, date: date || U.today(), templateId, title, tags: [], note: '', exercises: [], createdAt: Date.now() });
     items.forEach((it) => state.draft.exercises.push(newDraftExercise(it.exId, it.gym, it.ss)));
     fixSupersets(state.draft.exercises);
     commit();
@@ -1037,7 +1045,7 @@
     };
     if (orig) state.workouts[state.workouts.indexOf(orig)] = w; else state.workouts.push(w);
     state.workouts = St.sortedWorkouts(state.workouts);
-    state.draft = null;
+    setDraft(null);
     clearCaches();
     const prs = St.detectPRs(state.workouts).filter((p) => p.workoutId === w.id).length;
     lastSaved = { id: w.id, title: tplName(w), date: w.date, exercises: exercises.length, sets: St.workoutSetCount(w), volume: St.workoutVolume(w), prs, extra: orig ? 0 : K.extraRecords(state.workouts, w).filter((x) => x.type === 'e1rm').length, tplDiff: !orig && templateDiffers(w) };
@@ -1078,7 +1086,7 @@
       const ok = await confirmModal({ title: 'Renunți la antrenament?', message: 'Valorile completate în tabel se vor pierde.', confirmText: 'Da, renunță', danger: true });
       if (!ok) return;
     }
-    state.draft = null;
+    setDraft(null);
     clearCaches();
     commit();
     if (logRoute === 'session') { logRoute = 'picker'; history.replaceState(null, '', '#antrenament'); lastRoute = { tab: 'log', sub: '' }; }
@@ -1718,7 +1726,7 @@
       if (!e.sets.length) e.sets.push(emptySet());
     });
     delete d.skipped;
-    state.draft = d;
+    setDraft(d);
     // exercițiile sărite revin în tabel (goale), ca să le poți completa (după ce draftul există: referința „data trecută” depinde de dată)
     (w.skipped || []).forEach((id) => { if (!d.exercises.some((e) => e.exId === id)) d.exercises.push(newDraftExercise(id)); });
     lastSaved = null;
@@ -1749,7 +1757,7 @@
     });
     if (!ok) return;
     state.workouts = state.workouts.filter((x) => x.id !== id);
-    if (state.draft && state.draft.editingId === id) state.draft = null;
+    if (state.draft && state.draft.editingId === id) setDraft(null);
     clearCaches();
     commit();
     render();
@@ -2726,7 +2734,7 @@
    * (tastatura deschisă) sau când e deschisă o fereastră.
    * ===================================================================== */
   const Fab = {
-    el: null,
+    el: null, press: false, pressEnd: null,
     mount() {
       const el = document.createElement('div');
       el.id = 'fab-root';
@@ -2735,6 +2743,13 @@
       document.body.appendChild(el);
       this.el = el;
       document.addEventListener('focusin', () => this.update());
+      // Cât ții apăsat (și imediat după) butonul nu are voie să apară: când câmpul pierdea focusul,
+      // răsărea sub deget și „fura” atingerea de pe bifa seriei.
+      document.addEventListener('pointerdown', () => { clearTimeout(this.pressEnd); this.press = true; }, true);
+      ['pointerup', 'pointercancel'].forEach((t) => document.addEventListener(t, () => {
+        clearTimeout(this.pressEnd);
+        this.pressEnd = setTimeout(() => { this.press = false; this.update(); }, 300);
+      }, true));
       let raf = 0;
       window.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; this.update(); }); }, { passive: true });
       document.addEventListener('focusout', () => setTimeout(() => this.update(), 0));
@@ -2771,7 +2786,7 @@
     },
     update() {
       if (!this.el) return;
-      const show = this.visible();
+      const show = this.visible() && !(this.press && this.el.hidden);
       if (this.el.hidden !== !show) this.el.hidden = !show;
       document.body.classList.toggle('rt-open', !!(Timer.el && Timer.isOpen()));
       if (Timer.el && Timer.isOpen()) document.body.style.setProperty('--rt-h', Timer.el.offsetHeight + 'px');

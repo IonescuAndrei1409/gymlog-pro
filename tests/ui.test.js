@@ -31,8 +31,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
 
 /* Setările se deschid din Cont. */
 const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await p.click('#view-account .sect-link'); await p.waitForSelector('#view-settings.is-active'); };
-async function newPage(browser, viewport, init, { splash } = {}) {
-  const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', locale: 'ro-RO' });
+async function newPage(browser, viewport, init, { splash, touch } = {}) {
+  const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', locale: 'ro-RO', hasTouch: !!touch, isMobile: !!touch });
   // SDK-ul Firebase din copia locală; nicio cerere spre serverele Google.
   await ctx.route(/https:\/\/www\.gstatic\.com\/firebasejs\/13\.4\.0\/(firebase-[a-z]+-compat\.js)/, (r) => {
     const f = r.request().url().match(/(firebase-[a-z]+-compat\.js)/)[1];
@@ -661,6 +661,46 @@ async function fitReport(page) {
       assert(!before && r.t === 'Fără salvare automată' && line === r.t && r.right > 0 && r.right < 20 && !r.over, JSON.stringify({ before, r, line })); return `„${r.t}”, apoi dispare`;
     });
     await p6.context().close();
+  }
+
+  /* ---------------- 9. Cronometrul ține de sesiune; bifa nu se pierde (2.3.1) ---------------- */
+  {
+    const p7 = await newPage(browser, { width: 360, height: 740 }, () => { try { localStorage.setItem('gymlog-pro/session', JSON.stringify({ mode: 'guest' })); } catch (e) { /* about:blank */ } }, { touch: true });
+    await p7.goto(URL); await p7.waitForSelector('.tpl-card');
+    const SET = '#ex-list [data-ex="0"] [data-set="0"]';
+    const on = () => p7.evaluate(() => document.querySelector('#rest-timer').classList.contains('is-open') || /⏱|✓/.test(document.title));
+    const fill = async () => { await p7.waitForSelector('.session-bar'); await p7.fill(`${SET} [data-field="kg"]`, '50'); await p7.fill(`${SET} [data-field="reps"]`, '10'); };
+    const tick = async () => { await fill(); await p7.$eval(`${SET} [data-action="done"]`, (b) => b.click()); if (!(await on())) throw new Error('cronometrul nu a pornit la bifare'); };
+    const start = async (id) => { await p7.click('.tab[data-tab="log"]'); await p7.waitForSelector('#view-log.is-active .tpl-card'); await p7.click(`.tpl-card[data-id="${id}"]`); };
+    await test('9.1 Cronometrul de pauză se oprește când antrenamentul e salvat, abandonat, înlocuit sau șters', async () => {
+      const r = {};
+      await start('chest'); await tick(); await p7.click('[data-action="session-back"]'); await p7.waitForSelector('#view-log .tpl-card'); const list = await on();
+      await p7.click('.tab[data-tab="history"]'); await p7.waitForSelector('#view-history.is-active'); const hist = await on();
+      await p7.click('.tab[data-tab="log"]'); await p7.waitForSelector('#view-log.is-active .session-bar'); await p7.$eval('#finish-card [data-action="save-workout"]', (b) => b.click()); await p7.waitForFunction(() => !GymApp.state.draft); r.salvat = await on();
+      await start('legs'); await tick(); await p7.$eval('[data-action="discard"]', (b) => b.click()); await p7.click('[data-action="modal-confirm"]'); await p7.waitForFunction(() => !GymApp.state.draft); r.abandonat = await on();
+      await start('legs'); await tick(); await p7.click('[data-action="session-back"]'); await p7.click('#view-log .tpl-card[data-id="back"]'); await p7.click('[data-action="modal-confirm"]'); await p7.waitForFunction(() => GymApp.state.draft && GymApp.state.draft.templateId === 'back'); r.inlocuit = await on();
+      await p7.$eval('[data-action="discard"]', (b) => b.click()); await p7.waitForFunction(() => !GymApp.state.draft);
+      const id = await p7.evaluate(() => GymApp.state.workouts[0].id);
+      await p7.click('.tab[data-tab="history"]'); await p7.click(`#hist-${id} [data-action="history-edit"]`); await p7.waitForSelector('.session-bar');
+      await p7.evaluate(() => GymApp.Timer.start(90)); await p7.click('.tab[data-tab="history"]'); await p7.click(`#hist-${id} [data-action="history-delete"]`); await p7.click('[data-action="modal-confirm"]'); await p7.waitForFunction(() => !GymApp.state.draft); r.sters = await on();
+      assert(list && hist && !Object.values(r).some(Boolean), JSON.stringify({ list, hist, ...r }));
+      return 'oprit în toate cele 4 cazuri; merge mai departe cât sesiunea e doar părăsită (listă, Istoric)';
+    });
+    await test('9.2 Telefon: bifa prinde din prima după ce scrii, și când seria e jos, unde apare butonul plutitor', async () => {
+      const lost = [];
+      for (const from of [90, 100, 110, 140, 300]) {      // distanța bifei față de marginea de jos
+        await start('chest'); await fill();
+        await p7.evaluate(([s, f]) => { const b = document.querySelector(`${s} [data-action="done"]`).getBoundingClientRect(); window.scrollTo({ top: window.scrollY + b.top + b.height / 2 - (innerHeight - f), behavior: 'instant' }); }, [SET, from]);
+        await p7.focus(`${SET} [data-field="reps"]`); await p7.waitForTimeout(400);
+        const at = await p7.$eval(`${SET} [data-action="done"]`, (b) => { const q = b.getBoundingClientRect(); return [q.left + q.width / 2, q.top + q.height / 2]; });
+        await p7.touchscreen.tap(at[0], at[1]); await p7.waitForTimeout(450);
+        const s = await p7.evaluate(() => ({ done: GymApp.state.draft.exercises[0].sets[0].done, fab: !document.querySelector('#fab-root').hidden }));
+        if (!s.done || !s.fab) lost.push(`${from}px: ${JSON.stringify(s)}`);
+        await p7.$eval('[data-action="discard"]', (b) => b.click()); await p7.click('[data-action="modal-confirm"]'); await p7.waitForFunction(() => !GymApp.state.draft);
+      }
+      assert(!lost.length, 'pierdute: ' + lost.join('; ')); return '5 poziții, nicio atingere pierdută; butonul reapare după';
+    });
+    await p7.context().close();
   }
 
   await test('6.1 Fără erori în consolă pe parcursul testelor', async () => {
