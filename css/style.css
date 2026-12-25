@@ -417,6 +417,7 @@
   .last-ref .sep { color: var(--faint); font-style: normal; }
   .last-ref .warn { color: var(--same); font-weight: 600; }
   .last-ref.is-empty { color: var(--muted); border-style: dashed; }
+  .lr-parts { display: contents; }
 
   /* Seriile. Desktop: carduri mici în grilă. Telefon (<640px): câte un rând pe serie
    * (S1 | kg × rep | ✓) — câmpurile au destulă lățime pentru valori ca 102,5 sau 41,5. */
@@ -533,7 +534,7 @@
   }
   .save-stats { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
   .save-stats b { color: var(--text); }
-  .progress-mini { width: 120px; height: 7px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+  .progress-mini { width: 100%; max-width: 120px; height: 7px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
   .progress-mini span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--up), #6ee7b7); transition: width 0.3s; }
 
   .saved-banner {
@@ -544,7 +545,7 @@
 
   /* =================== Cronometru de pauză =================== */
   .rest-timer {
-    position: fixed; right: 24px; bottom: 104px; z-index: 60; width: 348px;
+    position: fixed; right: 24px; bottom: 24px; z-index: 60; width: 348px;
     display: flex; gap: 14px; align-items: center; padding: 14px 14px 14px 14px; border-radius: 20px;
     background: rgba(23, 28, 44, 0.96); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
     border: 1px solid rgba(139, 124, 255, 0.35); box-shadow: 0 24px 50px -16px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.02) inset;
@@ -572,6 +573,7 @@
   .rt-presets button.is-on { color: var(--brand-ink); background: var(--brand); border-color: var(--brand); }
   .rt-controls .rt-main { color: var(--brand-ink); background: var(--brand); border-color: var(--brand); }
   .rt-close { position: absolute; top: 8px; right: 8px; }
+  .rt-bar, .rt-go, .rt-more, .rt-main .ico { display: none; }      /* doar pe telefon */
 
   /* =================== Istoric =================== */
   .month-head { display: flex; align-items: center; gap: 10px; margin: 22px 0 10px; font-size: 12px; font-weight: 800; color: var(--muted); }
@@ -860,24 +862,29 @@
   .fc-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
   .fc-hint { display: flex; gap: 6px; align-items: center; margin: 10px 0 0; font-size: 12px; color: var(--faint); }
 
-  /* =================== Butonul plutitor „la seria curentă” =================== */
-  .fab-root { position: fixed; right: 24px; bottom: 24px; z-index: 55; transition: bottom 0.25s ease; }
-  body.rt-open .fab-root { bottom: calc(104px + var(--rt-h, 120px) + 12px); }
+  /* =================== Butonul „la seria curentă” ===================
+   * Nu acoperă seriile. Calculator: în bara antrenamentului. Telefon (mai jos, la Mobil): un rând
+   * deasupra meniului, sau o parte din rândul cronometrului cât ține pauza. */
+  .session-go { display: flex; margin-left: auto; min-width: 0; }
+  .session-go + .session-prog { margin-left: 0; }
   /* cât e deschis cronometrul, finalul paginii (butonul Salvează) se poate derula deasupra lui */
-  body.rt-open main.wrap { padding-bottom: calc(var(--rt-h, 120px) + 140px); }
-  .fab { position: relative; }
-  .fab-main { display: flex; align-items: center; gap: 10px; max-width: min(320px, calc(100vw - 48px)); height: 52px; padding: 0 16px 0 8px; border-radius: 999px; border: 1px solid rgba(139, 124, 255, 0.45);
-    background: rgba(23, 28, 44, 0.95); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); color: var(--text); text-align: left; box-shadow: 0 18px 36px -14px rgba(0, 0, 0, 0.9); }
+  body.rt-open main.wrap { padding-bottom: calc(var(--rt-h, 120px) + 60px); }
+  .fab { display: flex; align-items: center; gap: 2px; }
+  .fab-main { display: flex; align-items: center; gap: 9px; min-width: 0; max-width: 340px; height: 38px; padding: 0 14px 0 5px; border-radius: 11px; border: 1px solid rgba(139, 124, 255, 0.45);
+    background: var(--brand-soft); color: var(--text); text-align: left; transition: background 0.15s; }
+  .fab-main:hover { background: rgba(139, 124, 255, 0.24); }
   .fab-main:active { transform: scale(0.98); }
-  .fab-ico { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; background: linear-gradient(135deg, var(--brand), var(--brand-2)); color: var(--brand-ink); }
+  .fab-ico { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex-shrink: 0; background: var(--brand); color: var(--brand-ink); }
   .fab-txt { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
-  .fab-txt small { font-size: 10.5px; font-weight: 700; color: var(--muted); }
-  .fab-txt b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .fab-min { position: absolute; top: -8px; left: -8px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
-  .fab-min::after { content: ''; position: absolute; inset: -9px; }   /* zonă de atingere mai mare */
-  .fab-root.is-min { right: 0; }
-  .fab-tab { width: 34px; height: 46px; display: grid; place-items: center; border-radius: 13px 0 0 13px; border: 1px solid rgba(139, 124, 255, 0.45); border-right: 0;
-    background: rgba(23, 28, 44, 0.95); color: var(--brand); box-shadow: 0 12px 26px -12px rgba(0, 0, 0, 0.9); }
+  .fab-txt small { font-size: 10.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+  .fab-txt b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fab-min { width: 32px; height: 38px; display: grid; place-items: center; flex-shrink: 0; border: 0; border-radius: 10px; background: transparent; color: var(--muted); }
+  .fab-min:hover { color: var(--text); background: var(--surface-2); }
+  .fab-tab { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; border: 1px solid rgba(139, 124, 255, 0.45); background: var(--brand-soft); color: var(--brand-text); }
+  .fab-txt .ft-sep { font-style: normal; }
+  .note-toggle, .nt-chev { display: none; }
+  .dh-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .dh-lbl { display: inline-flex; align-items: center; gap: 8px; }
 
   /* =================== Tehnici de antrenament (2.1) =================== */
   .ex-more { flex-shrink: 0; }
@@ -998,14 +1005,30 @@
     .donut-grid .chart-box { width: 150px; height: 150px; margin: 0 auto; }
   }
 
+  /* =================== Progres: părți care se restrâng (doar pe telefon; pe calculator sunt mereu deschise) =================== */
+  .fold-btn, .fold-brief { display: none; }
+  .progress-row { gap: 16px; margin-top: 16px; }
+  .donut-ctl { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
   /* =================== Mobil =================== */
   @media (max-width: 767px) {
     body { font-size: 14.5px; padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); }
     /* backdrop-filter ar face din antet "containing block" pentru bara de navigare fixă → fundal opac */
     .topbar { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg); }
     .brand-mark { width: 32px; height: 32px; border-radius: 10px; }
-    .draft-head { gap: 10px; }
+    .draft-head { gap: 8px; margin-top: 10px; padding: 0; background: none; border: 0; box-shadow: none; }
+    .draft-head + .ex-list { margin-top: 12px; }
     .draft-head .chip { height: 26px; padding: 0 9px; font-size: 12px; }
+    .dh-top { gap: 7px 8px; }
+    .dh-top > [data-draft-stats] { flex-basis: 100%; font-size: 13px; }
+    .dh-lbl, .draft-head:not(.is-note) .dh-note { display: none; }
+    .dh-date { flex-shrink: 0; }
+    .note-toggle { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; height: 36px; padding: 0 9px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-2); color: var(--text-2); font-size: 13px; font-weight: 600; text-align: left; }
+    .note-toggle > .ico { flex-shrink: 0; color: var(--muted); }
+    .note-toggle.has-note { color: var(--text); border-color: rgba(139, 124, 255, 0.45); }
+    .nt-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nt-chev { display: block; transition: transform 0.2s var(--ease); }
+    .is-note .nt-chev { transform: rotate(180deg); }
     .brand-sub { display: none; }
     /* titlul în mijloc; avertizarea, dacă apare, în dreapta */
     .topbar-inner { justify-content: center; }
@@ -1025,8 +1048,8 @@
     .h1 { font-size: 23px; }
     .lead { font-size: 13.5px; }
     .page-head { margin-bottom: 14px; }
-    .ex-head { padding: 12px 12px 10px; }
-    .ex-title-row { flex-wrap: wrap; gap: 10px; }
+    .ex-head { padding: 10px 11px 9px; }
+    .ex-title-row { flex-wrap: wrap; gap: 6px 10px; }
     .ex-title-row .ex-title { flex: 1 1 0; min-width: 0; }
     .ex-tools { width: 100%; margin-left: 0; justify-content: flex-end; order: 3; }
     .target-line { font-size: 12.5px; }
@@ -1037,37 +1060,112 @@
     .ms-row { grid-template-columns: 96px minmax(0, 1fr) 116px; gap: 8px; }
     .ex-tools .gym-select { margin-right: auto; min-width: 0; }
     .ex-tools .rest-select { min-width: 0; padding-right: 28px; }
-    .ref-fill { margin-left: 0; }
-    .last-ref { font-size: 12.5px; }
+    /* titlul și butonul pe primul rând, valorile dedesubt pe toată lățimea */
+    .last-ref, .target-line { font-size: 12.5px; gap: 1px 6px; margin-top: 6px; padding: 4px 5px 6px 10px; }
+    .last-ref > *, .target-line > * { order: 3; }
+    .last-ref > .ico, .target-line > .ico, .last-ref .lr-title, .target-line .lr-title { order: 0; }
+    .last-ref .ref-fill, .target-line .ref-fill { order: 1; position: relative; }
+    .ref-fill::after { content: ''; position: absolute; inset: -5px -6px -8px; }   /* zonă de atingere mai mare */
+    .lr-parts { order: 2; display: flex; flex-wrap: wrap; gap: 2px 8px; flex-basis: 100%; }
+    .lr-parts .sep { display: none; }
+    .last-ref.is-empty { padding: 8px 10px; }
     .ex-foot { padding: 10px 12px 12px; }
     .save-bar { bottom: calc(var(--nav-h) + 10px + env(safe-area-inset-bottom)); padding: 10px 10px 10px 14px; flex-wrap: nowrap; }
     .save-stats { gap: 4px 10px; font-size: 12px; }
     .save-stats .progress-mini { width: 70px; }
     .save-stats .hide-sm { display: none; }
-    .rest-timer { left: 12px; right: 12px; width: auto; bottom: calc(var(--nav-h) + 12px + env(safe-area-inset-bottom)); padding: 12px; gap: 12px; }
-    .fab-root { right: 14px; bottom: calc(var(--nav-h) + 14px + env(safe-area-inset-bottom)); }
-    body.rt-open .fab-root { bottom: calc(var(--nav-h) + 12px + var(--rt-h, 110px) + 10px + env(safe-area-inset-bottom)); }
-    body.rt-open main.wrap { padding-bottom: calc(var(--rt-h, 110px) + 90px); }
-    .fab-root.is-min { right: 0; }
-    .fab-main { height: 50px; }
+    /* Rândul de jos: butonul „seria curentă”, iar în pauză cronometrul (cu butonul în el). E lipit de meniu și
+       opac, deci seriile trec pe dedesubt ca sub meniu: orice câmp se poate aduce deasupra lui. */
+    .session-go { display: none; }
+    .session-go + .session-prog { margin-left: auto; }
+    .fab-root { position: fixed; left: 0; right: 0; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); z-index: 49; height: 52px; padding: 5px 6px 4px 12px;
+      background: var(--bg-2); border-top: 1px solid var(--border-soft); }
+    .fab-main { flex: 1; max-width: none; height: 42px; border-radius: 12px; }
+    .fab-ico { width: 32px; height: 32px; }
+    .fab-txt b { font-size: 14px; }
+    .fab-min { width: 42px; height: 42px; }
+    .fab-root.is-min { left: auto; height: auto; padding: 0; border: 0; background: none; bottom: calc(var(--nav-h) + 14px + env(safe-area-inset-bottom)); }
+    .fab-tab { width: 34px; height: 46px; border-radius: 13px 0 0 13px; border-right: 0; background: var(--surface-2); color: var(--brand); }
+
+    .rest-timer { left: 0; right: 0; width: auto; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); z-index: 49; padding: 7px 6px 6px 12px; border-radius: 0; border: 0; border-top: 1px solid var(--border-soft);
+      display: grid; grid-template-columns: auto 42px auto minmax(0, 1fr) 36px 36px; align-items: center; gap: 0 6px; background: var(--bg-2); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none;
+      transform: translateY(10px); transition: transform 0.16s var(--ease), opacity 0.12s; }
+    .rest-timer.is-finished { animation: none; background: color-mix(in srgb, var(--up) 14%, var(--bg-2)); }
+    .rt-body, .rt-controls { display: contents; }
+    .rt-bar { display: block; position: absolute; left: 0; right: 0; top: -2px; height: 3px; background: var(--brand); transform: scaleX(var(--left, 1)); transform-origin: 0 50%; transition: transform 0.25s linear; }
+    .rest-timer.is-paused .rt-bar { background: var(--same); }
+    .rest-timer.is-finished .rt-bar { background: var(--up); transform: none; }
+    .rt-ring { grid-row: 3; width: auto; min-width: 56px; height: 42px; }
+    .rt-ring svg { display: none; }
+    .rt-time { position: static; height: 100%; font-size: 21px; place-items: center start; }
+    .rest-timer.is-paused .rt-time { color: var(--same); }
+    .rest-timer.is-finished .rt-time { font-size: 0; }
+    .rest-timer.is-finished .rt-time::after { content: 'Gata!'; font-size: 17px; color: var(--up); }
+    .rt-controls button { height: 42px; border-radius: 12px; }
+    .rt-main { grid-row: 3; }
+    .rt-main .ico { display: block; }
+    .rt-main span { display: none; }
+    .rt-add { grid-row: 3; padding: 0 9px; font-variant-numeric: tabular-nums; }
+    .rt-go { grid-row: 3; display: block; min-width: 0; }
+    .rt-go .fab-root { position: static; height: auto; padding: 0; border: 0; background: none; }
+    .rt-go .fab-main { padding: 0 8px 0 5px; gap: 7px; }
+    .rt-go .fab-ico { width: 26px; height: 26px; }
+    .rt-go .fab-txt small, .rt-go .fab-min, .rt-go .ft-sep { display: none; }
+    .rt-go .fab-txt b { display: flex; flex-direction: column; font-size: 13px; }
+    .rt-go .fab-txt b span { overflow: hidden; text-overflow: ellipsis; }
+    .rt-go .ft-ex { font-size: 10.5px; font-weight: 600; color: var(--text-2); }
+    .rt-more { grid-row: 3; display: grid; width: 36px; height: 42px; }
+    .rt-more .ico { transition: transform 0.2s var(--ease); }
+    .rest-timer.is-more .rt-more .ico { transform: rotate(180deg); }
+    .icon-btn.rt-close { grid-row: 3; position: static; width: 36px; height: 42px; }
+    /* rândurile ascunse (durata și Reset) se deschid în sus, ca butoanele de jos să rămână pe loc */
+    .rt-label, .rt-presets, .rt-controls .rt-reset { display: none; }
+    .is-more .rt-label { display: block; grid-row: 1; grid-column: 1 / -1; padding: 0; margin-bottom: 6px; }
+    .is-more .rt-label b { display: inline; margin-right: 6px; }
+    .is-more .rt-controls .rt-reset { display: inline-flex; grid-row: 2; grid-column: 1 / 3; margin-bottom: 6px; }
+    .is-more .rt-presets { display: flex; grid-row: 2; grid-column: 3 / -1; margin-bottom: 6px; }
+    .rt-presets button { height: 42px; border-radius: 12px; }
+    body.rt-open main.wrap { padding-bottom: calc(var(--rt-h, 56px) + 24px); }
     .finish-card { padding: 14px; }
+    .fc-stats .stat-box { padding: 11px 10px; }
+    .fc-stats .v { font-size: clamp(14.5px, 4.6vw, 20px); line-height: 28px; }      /* „10.800” kg încape și la 320 px */
     .fc-actions { flex-direction: column-reverse; gap: 6px; }
     .fc-actions .btn { width: 100%; justify-content: center; }
-    .fab-main { max-width: min(270px, calc(100vw - 40px)); }
     .seg button { padding: 0 10px; font-size: 13px; }
     /* 16px = fără zoom automat pe iPhone când atingi un câmp */
     .input, .select, .textarea { font-size: 16px; }
     .input-sm, .select-sm { font-size: 16px; }
-    .rt-ring { width: 78px; height: 78px; }
-    .rt-time { font-size: 21px; }
-    #toast-root { bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); }
+    #toast-root { bottom: calc(var(--nav-h) + var(--dock, 0px) + 14px + env(safe-area-inset-bottom)); }
     .modal-backdrop { place-items: end center; padding: 0; }
     .modal { max-width: none; border-radius: 20px 20px 0 0; max-height: 90vh; }
     .kpi-value { font-size: 25px; }
+    .fold { position: relative; }
+    /* butonul acoperă titlul (deschis) sau tot rândul (închis) */
+    .fold-btn { display: flex; align-items: center; justify-content: flex-end; position: absolute; inset: 0 0 auto; height: 54px; z-index: 1; padding: 0 14px; border: 0; border-radius: inherit; background: none; color: var(--muted); }
+    .fold-btn .ico { transition: transform 0.2s var(--ease); }
+    .fold.is-open > .card-head .fold-btn .ico, .fold.is-open > .fold-btn .ico { transform: rotate(180deg); }
+    .fold:not(.is-open) > :not(.card-head):not(.fold-btn):not(.fold-keep), .fold:not(.is-open) .card-sub, .fold:not(.is-open) > .card-head > :not(:first-child):not(.fold-btn) { display: none; }
+    .card.fold:not(.is-open) { padding-block: 13px; }
+    .card.fold:not(.is-open) > .card-head { margin: 0; }
+    .card.fold:not(.is-open) .fold-btn { height: 100%; }
+    .fold > .card-head > :first-child { padding-right: 30px; min-width: 0; max-width: 100%; }
+    .fold:not(.is-open) .fold-brief { display: block; margin: 2px 0 0 26px; font-size: 13px; line-height: 1.4; color: var(--text-2); }
+    .progress-row { gap: 10px; margin-top: 10px; }
+    .pr-hist-title { flex-basis: 100%; padding-right: 26px; }
+    .pr-hist .fold-btn { height: 46px; padding-right: 12px; }
     .kpi-value.is-text { font-size: 15.5px; }
     .cmp-table td { padding: 8px; }
     .tpl-ex-row { grid-template-columns: 20px minmax(0, 1fr) auto; }
     .tpl-ex-row .select { grid-column: 2 / 4; }
+  }
+  @media (max-width: 359px) {
+    .last-ref > .ico, .last-ref .ref-fill .ico, .target-line .ref-fill .ico, .rt-go .fab-ico, .rt-go .ft-ex { display: none; }
+    .rest-timer { grid-template-columns: auto 42px auto minmax(0, 1fr) 32px 32px; padding-left: 10px; }
+    .rt-ring { min-width: 52px; }
+    .rt-time { font-size: 20px; }
+    .rt-add { padding: 0 7px; }
+    .rt-more, .icon-btn.rt-close { width: 32px; }
+    .rt-go .fab-main { justify-content: center; padding: 0 4px; }
   }
 }
 

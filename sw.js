@@ -12,7 +12,7 @@
  * La o versiune nouă a aplicației, crește VERSION: aplicația o preia și se reîncarcă singură
  * (vezi PWA.watchUpdates din js/app.js). tests/update.test.js verifică asta.
  * ===================================================================== */
-const VERSION = 'gymlog-v11';
+const VERSION = 'gymlog-v12';
 const FONTS = 'gymlog-fonts-2';
 /* Același link ca în index.html. */
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap';
@@ -36,10 +36,10 @@ const APP_SHELL = [
   './js/vendor/firebase-auth-compat.js',
   './js/vendor/firebase-firestore-compat.js',
   './manifest.webmanifest',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png',
+  './icons/gymlog-192.png',
+  './icons/gymlog-512.png',
+  './icons/gymlog-maskable-512.png',
+  './icons/gymlog-180.png',
   './icons/qr.png',
 ];
 

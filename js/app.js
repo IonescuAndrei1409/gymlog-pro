@@ -25,7 +25,7 @@
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
-  const APP_VERSION = '2.3.2';
+  const APP_VERSION = '2.4.0';
   const BASE_TITLE = document.title;
   let state = null;
   let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
@@ -96,6 +96,9 @@
     phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
     wifiOff: '<path d="M2 2l20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.9a10 10 0 0 1 5.2-2.8"/><path d="M19 12.9a10 10 0 0 0-2.2-1.5"/><path d="M2 8.8a15 15 0 0 1 4.2-2.6"/><path d="M22 8.8a15 15 0 0 0-11.3-3.8"/><path d="M12 20h.01"/>',
     bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+    pause: '<path d="M8.5 5.5v13M15.5 5.5v13" stroke-width="3"/>',
+    play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
+    chevron: '<path d="M6 9l6 6 6-6"/>',
     dots: '<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
     swap: '<path d="M4 8h14M14 4l4 4-4 4"/><path d="M20 16H6M10 12l-4 4 4 4"/>',
@@ -492,6 +495,7 @@
     return `<div class="session-bar">
       <button type="button" class="session-back" data-action="session-back" aria-label="Înapoi la lista de antrenamente">${icon('left', 18)}<span>Antrenamente</span></button>
       <span class="tpl-badge session-title" style="--c:${esc(tplColor(d.templateId))}">${esc(d.title)}</span>
+      <span class="session-go" id="session-go"></span>
       <span class="session-prog" data-draft-prog title="Serii bifate">${st.done}/${st.total}</span>
     </div>`;
   }
@@ -547,18 +551,26 @@
     </div>`;
   }
 
+  /* Telefon: nota antrenamentului stă restrânsă, ca prima serie să fie pe ecran. Ce ai scris se vede pe buton. */
+  let noteOpen = false;
+  function noteToggleHTML(d) {
+    const sum = noteOpen ? '' : [...d.tags, d.note].filter(Boolean).join(' · ');
+    return `<button type="button" class="note-toggle ${sum ? 'has-note' : ''}" data-action="note-toggle" aria-expanded="${noteOpen}" aria-controls="draft-note">${icon('note', 15)}<span class="nt-txt">${sum ? esc(sum) : 'Notă'}</span>${icon('chevron', 15, 'nt-chev')}</button>`;
+  }
+
   function draftHTML(d) {
     const orig = d.editingId ? state.workouts.find((w) => w.id === d.editingId) : null;
     return `
-      <div class="card draft-head mt-3">
-        <div class="flex flex-wrap items-center gap-3">
+      <div class="card draft-head mt-3 ${noteOpen ? 'is-note' : ''}">
+        <div class="dh-top flex flex-wrap items-center gap-3">
           ${orig ? `<span class="badge badge-new">${icon('edit', 13)} Editezi antrenamentul din ${fmtDate(orig.date)}</span>` : ''}
           <span class="text-sm muted" data-draft-stats>${draftStatsText()}</span>
-          <label class="flex items-center gap-2 ml-auto text-sm muted">${icon('calendar', 16)} Data
+          ${noteToggleHTML(d)}
+          <label class="dh-date flex items-center gap-2 ml-auto text-sm muted"><span class="dh-lbl">${icon('calendar', 16)} Data</span>
             <input type="date" class="input input-sm w-auto" data-draft="date" value="${esc(d.date)}" max="${U.addDays(U.today(), 1)}" aria-label="Data antrenamentului">
           </label>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="dh-note" id="draft-note">
           <span class="foot-label">${icon('note', 13)} Notă antrenament</span>
           <div class="chip-row">${D.NOTE_TAGS.map((t) => `<button type="button" class="chip ${d.tags.includes(t) ? 'is-on' : ''}" data-action="wtag" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>
           <input class="input input-sm flex-1 min-w-[180px]" data-draft="note" maxlength="2000" placeholder="Ex: am dormit puțin, sală aglomerată…" value="${esc(d.note)}" aria-label="Notă antrenament">
@@ -569,20 +581,20 @@
       <div id="finish-slot">${finishCardHTML()}</div>`;
   }
 
-  /* Starea unui exercițiu din antrenamentul în lucru:
-   *   neînceput  – nicio valoare
-   *   început    – are doar încălzire / valori incomplete, dar nicio serie de lucru
-   *   în lucru   – are serii de lucru, nu toate bifate
-   *   finalizat  – toate seriile completate sunt bifate (seriile goale rămase nu contează) */
+  /* Starea unui exercițiu din antrenamentul în lucru. Contează toate seriile de lucru din tabel, așa cum
+   * sunt acum (planificate sau adăugate de tine); încălzirea nu intră la socoteală:
+   *   neînceput  – nicio valoare și nicio bifă
+   *   început    – doar încălzire, bife sau valori incomplete, nicio serie de lucru
+   *   în lucru   – mai e cel puțin o serie goală, incompletă sau nebifată
+   *   finalizat  – toate seriile din tabel sunt completate și bifate (una pe care n-o mai faci se șterge cu ×) */
   function exStatus(wex) {
     const valid = wex.sets.filter(pairOk);
-    const half = wex.sets.filter((s) => !pairOk(s) && (isNum(s.kg) || isNum(s.reps)));
-    const anyInput = valid.length || half.length || isNum(wex.warmup.kg) || isNum(wex.warmup.reps) || wex.warmup.done;
-    if (!anyInput) return { key: 'neinceput', label: 'Neînceput' };
+    const started = wex.sets.some((s) => s.done || isNum(s.kg) || isNum(s.reps)) || isNum(wex.warmup.kg) || isNum(wex.warmup.reps) || wex.warmup.done;
+    if (!started) return { key: 'neinceput', label: 'Neînceput' };
     if (!valid.length) return { key: 'inceput', label: pairOk(wex.warmup) ? 'Doar încălzire' : 'Început · fără serii' };
     const ticked = valid.filter((x) => x.done).length;
-    if (ticked === valid.length && !half.length) return { key: 'gata', label: 'Finalizat · ' + U.plural(valid.length, 'serie', 'serii') };
-    return { key: 'lucru', label: `În lucru · ${ticked}/${valid.length} bifate` };
+    if (ticked === wex.sets.length) return { key: 'gata', label: 'Finalizat · ' + U.plural(ticked, 'serie', 'serii') };
+    return { key: 'lucru', label: `În lucru · ${ticked}/${wex.sets.length} bifate` };
   }
   const statusChipHTML = (wex) => { const st = exStatus(wex); return `<span class="ex-status st-${st.key}" data-ex-status>${esc(st.label)}</span>`; };
 
@@ -651,7 +663,7 @@
     const warn = ref.sameGym ? '' : `<span class="warn">${icon('warn', 13)} altă sală (${esc(r.gym)}) — greutățile pot diferi</span>`;
     const tags = (r.tags || []).length ? `<span class="badge">${esc(r.tags.join(', '))}</span>` : '';
     const fill = parts.length ? `<button type="button" class="ref-fill" data-action="fill-last" title="Completează căsuțele goale cu valorile de data trecută">${icon('copy', 13)} Ca data trecută</button>` : '';
-    return `<div class="last-ref">${icon('history', 15)}<span class="lr-title">Ultima dată (${fmtDate(ref.workout.date)}${where}):</span> ${parts.join('<i class="sep">|</i>') || '<span class="muted">doar notițe</span>'} ${tags} ${warn}${fill}</div>`;
+    return `<div class="last-ref">${icon('history', 15)}<span class="lr-title">Ultima dată (${fmtDate(ref.workout.date)}${where}):</span> <span class="lr-parts">${parts.join('<i class="sep">|</i>') || '<span class="muted">doar notițe</span>'}</span> ${tags} ${warn}${fill}</div>`;
   }
 
   /* Rândul „Ținta de azi”: ce încerci la fiecare serie, după regula de progresie dublă. */
@@ -663,7 +675,7 @@
     const parts = t.sets.map((s, i) => (s ? `<span class="${s.change === 'kg' ? 'is-kg' : ''}"><em class="k">S${i + 1}:</em> ${setTxt(s, info)}${s.change === 'kg' ? ' ▲' : ''}</span>` : '')).filter(Boolean);
     const title = t.mode === 'deload' ? 'Descărcare' : t.mode === 'repeat' ? 'Reluare' : 'Ținta de azi';
     const pl = t.plateau ? `<div class="target-note">${icon('warn', 13)} <span>${U.plural(t.plateau.sessions, 'sesiune', 'sesiuni')} fără să depășești ${U.pair(t.plateau.best.kg, t.plateau.best.reps)} (${fmtDate(t.plateau.best.date)}).</span> <button type="button" class="link-btn" data-action="target-back">Încearcă cu −10%</button></div>` : '';
-    return `<div class="target-line is-${t.mode}" title="${esc(t.reason)}">${icon(t.mode === 'deload' ? 'moon' : 'target', 15)}<span class="lr-title">${title}:</span> ${parts.join('<i class="sep">|</i>')}
+    return `<div class="target-line is-${t.mode}" title="${esc(t.reason)}">${icon(t.mode === 'deload' ? 'moon' : 'target', 15)}<span class="lr-title">${title}:</span> <span class="lr-parts">${parts.join('<i class="sep">|</i>')}</span>
       <button type="button" class="ref-fill is-target" data-action="target-fill" title="Completează căsuțele goale cu ținta">${icon('check', 13)} Folosește</button>
       <span class="target-why">${esc(t.reason)}</span>${pl}</div>`;
   }
@@ -920,6 +932,7 @@
    * (la lista de antrenamente, în Istoric), sesiunea continuă și pauza la fel. */
   function setDraft(d) {
     state.draft = d;
+    noteOpen = false;
     if (Timer.isOpen()) Timer.close();
   }
 
@@ -1511,9 +1524,16 @@
       this.total = Math.max(this.total, left);
       this.render();
     },
+    /* Telefon: arată / ascunde rândul cu durata și Reset. */
+    more(on) {
+      this.el.classList.toggle('is-more', on);
+      $('.rt-more', this.el).setAttribute('aria-expanded', String(on));
+      Fab.update();
+    },
     close() {
       this.running = false; this.finished = false;
       this.el.classList.remove('is-open', 'is-finished', 'is-paused');
+      this.more(false);
       Fab.update();
       this.el.setAttribute('aria-hidden', 'true');
       clearInterval(this.iv); this.iv = null;
@@ -1537,12 +1557,20 @@
       const secs = Math.ceil(r - 0.001);
       const t = Math.floor(secs / 60) + ':' + pad2(secs % 60);
       $('#rt-time').textContent = t;
-      $('#rt-progress').style.strokeDashoffset = String(CIRC * (1 - (this.total ? r / this.total : 0)));
+      const part = this.total ? r / this.total : 0;
+      $('#rt-progress').style.strokeDashoffset = String(CIRC * (1 - part));
+      el.style.setProperty('--left', part.toFixed(4));
       el.classList.toggle('is-finished', this.finished);
       el.classList.toggle('is-paused', !this.running && !this.finished);
       const head = this.finished ? 'Gata — următoarea serie!' : this.running ? 'Pauză' : 'Pauză oprită';
       $('#rt-label').innerHTML = '<b>' + head + '</b><span>' + esc(this.label || 'Cronometru') + '</span>';
-      $('#rt-toggle').textContent = this.finished ? 'Din nou' : this.running ? 'Pauză' : 'Pornește';
+      const word = this.finished ? 'Din nou' : this.running ? 'Pauză' : 'Pornește';
+      const tg = $('#rt-toggle');
+      if (tg.dataset.word !== word) {      // nu la fiecare tic: butonul apăsat nu are voie să se schimbe sub deget
+        tg.dataset.word = word;
+        tg.setAttribute('aria-label', word);
+        tg.innerHTML = icon({ 'Din nou': 'reset', 'Pauză': 'pause', 'Pornește': 'play' }[word], 18) + '<span>' + word + '</span>';
+      }
       $$('.rt-presets button', el).forEach((b) => b.classList.toggle('is-on', +b.dataset.sec === Math.round(this.total)));
       if (this.isOpen()) document.title = (this.finished ? '✓ Gata' : '⏱ ' + t) + ' · GymLog Pro';
     },
@@ -1775,6 +1803,29 @@
     </div>`;
   }
 
+  /* ---------- Părți care se restrâng ----------
+   * Pe telefon pagina avea 6–9 ecrane. Cifrele generale și graficul exercițiului rămân deschise; restul se văd
+   * ca rânduri cu un rezumat și se deschid la atingere. Pe calculator nu se schimbă nimic (vezi .fold în CSS).
+   * Ce ai deschis se ține minte pe dispozitiv, separat de datele antrenamentelor. */
+  const FOLD_KEY = 'gymlog-pro/progres-deschis';
+  const folds = new Set();
+  try { JSON.parse(localStorage.getItem(FOLD_KEY) || '[]').forEach((id) => folds.add(String(id))); } catch (e) { /* stocare indisponibilă */ }
+  const foldCls = (id) => 'card fold' + (folds.has(id) ? ' is-open' : '');
+  const foldShown = (id) => !isMobile() || folds.has(id);      // graficele dintr-o parte închisă se desenează la deschidere
+  const foldBtn = (id, title) => `<button type="button" class="fold-btn" data-action="fold" data-id="${id}" aria-expanded="${folds.has(id)}" aria-controls="${id}" aria-label="${esc(title)}">${icon('chevron', 20)}</button>`;
+  function toggleFold(id) {
+    const box = document.getElementById(id);
+    if (!box) return;
+    if (folds.has(id)) folds.delete(id); else folds.add(id);
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify([...folds])); } catch (e) { /* */ }
+    box.classList.toggle('is-open', folds.has(id));
+    if (id === 'donut-card' && folds.has(id)) renderDonutCard();
+    if (id === 'weekly-card' && folds.has(id)) renderWeeklyCard();
+    const btn = $('.fold-btn', box);
+    btn.setAttribute('aria-expanded', String(folds.has(id)));
+    btn.focus({ preventScroll: true });
+  }
+
   function renderProgress() {
     const el = $('#view-progress');
     const ws = state.workouts;
@@ -1800,20 +1851,20 @@
         ${kpiHTML('Cel mai mare progres', best ? esc(exInfo(best.exId).name) : '—', bestSub, 'flame', '#32d6a0', true)}
       </div>
 
-      <div class="grid lg:grid-cols-3 gap-4 mt-4 items-start">
+      <div class="progress-row grid lg:grid-cols-3 items-start">
         <div class="card lg:col-span-2" id="pc-card"></div>
-        <div class="card" id="cmp-card"></div>
+        <div class="${foldCls('cmp-card')}" id="cmp-card"></div>
       </div>
 
-      <div class="grid lg:grid-cols-3 gap-4 mt-4 items-start">
-        <div class="card lg:col-span-2" id="muscle-card"></div>
-        <div class="card" id="goals-card"></div>
+      <div class="progress-row grid lg:grid-cols-3 items-start">
+        <div class="${foldCls('muscle-card')} lg:col-span-2" id="muscle-card"></div>
+        <div class="${foldCls('goals-card')}" id="goals-card"></div>
       </div>
 
-      <div class="grid lg:grid-cols-3 gap-4 mt-4 items-start">
-        <div class="card" id="donut-card"></div>
-        <div class="card" id="weekly-card"></div>
-        <div class="card" id="pr-card">${prCardInner(k.prs)}</div>
+      <div class="progress-row grid lg:grid-cols-3 items-start">
+        <div class="${foldCls('donut-card')}" id="donut-card"></div>
+        <div class="${foldCls('weekly-card')}" id="weekly-card"></div>
+        <div class="${foldCls('pr-card')}" id="pr-card">${prCardInner(k.prs)}</div>
       </div>`;
 
     renderProgressChartCard();
@@ -1864,7 +1915,8 @@
     }
     card.innerHTML = `
       <div class="card-head">
-        <div><h2 class="card-title">${icon('body', 18)} Harta mușchilor</h2><p class="card-sub">${head}</p></div>
+        <div><h2 class="card-title">${icon('body', 18)} Harta mușchilor</h2><p class="card-sub">${head}</p><p class="fold-brief">${head}</p></div>
+        ${foldBtn('muscle-card', 'Harta mușchilor')}
         <div class="seg" role="group" aria-label="Ce arată harta">
           ${[['recovery', 'Refacere'], ['volume', 'Volum / săpt.']].map(([v, l]) => `<button type="button" class="${v === view ? 'is-on' : ''}" aria-pressed="${v === view}" data-action="muscle-view" data-v="${v}">${l}</button>`).join('')}
         </div>
@@ -1878,8 +1930,9 @@
     const card = $('#goals-card');
     if (!card) return;
     const ids = Object.keys(state.settings.exPrefs).filter((id) => state.settings.exPrefs[id].goalReps);
+    const brief = ids.length ? ids.map((id) => { const p = prefsOf(id); return `${esc(shortName(exInfo(id).name))} ${num(p.goalKg)}×${p.goalReps}`; }).join(' · ') : 'Niciun obiectiv încă';
     card.innerHTML = `
-      <div class="card-head"><div><h2 class="card-title">${icon('flag', 18)} Obiective</h2><p class="card-sub">Greutate × repetări la care vrei să ajungi</p></div></div>
+      <div class="card-head"><div><h2 class="card-title">${icon('flag', 18)} Obiective</h2><p class="card-sub">Greutate × repetări la care vrei să ajungi</p><p class="fold-brief">${brief}</p></div>${foldBtn('goals-card', 'Obiective')}</div>
       ${ids.map((id) => { const p = prefsOf(id); return `<button type="button" class="goal-item" data-action="opt-open" data-id="${esc(id)}"><span class="font-bold text-sm">${esc(shortName(exInfo(id).name))}</span>${goalBarHTML(id, p, K.goalProgress(state.workouts, id, p.goalKg, p.goalReps))}</button>`; }).join('')
         || '<p class="muted text-sm">Nu ai încă obiective. Alege un exercițiu în graficul de sus și apasă „Obiectiv”, sau butonul ⋯ din tabelul de antrenament.</p>'}`;
   }
@@ -1954,9 +2007,10 @@
           <span class="stat-chip">${icon('dumbbell', 14)} Ultima dată ai ridicat în total <b>${num(Math.round(sum.last.volume))} kg</b></span>
         </div>
       </div>` : `<div class="chart-fallback">Nicio sesiune la ${esc(name)} în ${rangeLabel}. Alege „3 luni” sau „Tot”.</div>`}
-      <div class="pr-hist">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <span class="font-bold">${icon('trophy', 16, 't-gold')} Recorduri la ${esc(name)}</span>
+      <div class="pr-hist fold ${folds.has('ex-records') ? 'is-open' : ''}" id="ex-records">
+        ${foldBtn('ex-records', 'Recorduri la ' + name)}
+        <div class="fold-keep flex flex-wrap items-center justify-between gap-2 mb-2">
+          <span class="font-bold pr-hist-title">${icon('trophy', 16, 't-gold')} Recorduri la ${esc(name)}</span>
           <span class="flex flex-wrap items-center gap-2"><span class="badge badge-pr">${U.plural(prCount, 'record', 'recorduri')}</span>
             <button type="button" class="btn btn-sm" data-action="records-open" data-id="${esc(sel)}">${icon('trophy', 14)} 1RM și recorduri</button>
             <button type="button" class="btn btn-sm" data-action="opt-open" data-id="${esc(sel)}">${icon('flag', 14)} Obiectiv</button></span>
@@ -2011,7 +2065,9 @@
         <div>
           <h2 class="card-title">${icon('target', 18)} Azi vs. tura trecută</h2>
           <p class="card-sub">Cea mai grea serie a fiecărui exercițiu, comparată cu sesiunea lui anterioară</p>
+          <p class="fold-brief">${esc(tplName(w))}, ${fmtDate(w.date)}: ${[[cnt.up, 'mai bine'], [cnt.same, 'constant'], [cnt.down, 'mai slab'], [cnt.new, cnt.new === 1 ? 'nou' : 'noi']].filter((x) => x[0]).map((x) => x.join(' ')).join(', ') || 'nimic de comparat'}</p>
         </div>
+        ${foldBtn('cmp-card', 'Azi vs. tura trecută')}
       </div>
       <select class="select select-sm mb-2" data-role="compare-workout" aria-label="Alege antrenamentul">
         ${sorted.slice().reverse().map((x) => `<option value="${esc(x.id)}" ${x.id === w.id ? 'selected' : ''}>${U.fmtDateLong(x.date)} · ${esc(tplName(x))}</option>`).join('')}
@@ -2064,8 +2120,10 @@
         <div>
           <h2 class="card-title">${icon('pie', 18)} Grupe musculare lucrate</h2>
           <p class="card-sub">${rangeTxt} · ${U.plural(dist.workouts || 0, 'antrenament', 'antrenamente')} · doar seriile de lucru (fără încălzire)</p>
+          <p class="fold-brief">${most ? `Cel mai mult: ${esc(most.label.toLowerCase())} ${Math.round(most.pct * 100)}%` : 'Nicio serie'} · ${rangeTxt.charAt(0).toLowerCase() + rangeTxt.slice(1).replace(', până azi', '')}</p>
         </div>
-        <div class="flex flex-wrap gap-2 justify-end">
+        ${foldBtn('donut-card', 'Grupe musculare lucrate')}
+        <div class="donut-ctl">
           <div class="seg" role="group" aria-label="Detaliu">
             ${[['groups', 'Grupe'], ['zones', 'Zone']].map(([v, l]) => `<button type="button" class="${v === view ? 'is-on' : ''}" aria-pressed="${v === view}" data-action="donut-view" data-v="${v}">${l}</button>`).join('')}
           </div>
@@ -2083,7 +2141,7 @@
       </div>
       <div class="info-box">${insight}</div>
       ${notes.length ? `<div class="donut-notes">${notes.map((n) => `<p>${n}</p>`).join('')}</div>` : ''}`;
-    if (dist.total) drawChart('progress', () => C.renderDonut($('#chart-donut'), dist));
+    if (dist.total && foldShown('donut-card')) drawChart('progress', () => C.renderDonut($('#chart-donut'), dist));
   }
 
   function renderWeeklyCard() {
@@ -2098,11 +2156,13 @@
         <div>
           <h2 class="card-title">${icon('calendar', 18)} Constanță</h2>
           <p class="card-sub">Antrenamente pe săptămână (ultimele 10)</p>
+          <p class="fold-brief">La sală în ${active} din ultimele 10 săptămâni</p>
         </div>
+        ${foldBtn('weekly-card', 'Constanță')}
       </div>
       <div class="chart-box h-[176px]"><canvas id="chart-weekly" role="img" aria-label="Antrenamente pe săptămână"></canvas></div>
       <div class="info-box">Ai fost la sală în <b>${active} din 10</b> săptămâni. Obiectivul tău e <b>${U.plural(goal, 'antrenament', 'antrenamente')}</b> pe săptămână — barele verzi arată săptămânile în care l-ai atins.${wg.best > 1 ? ` Cea mai lungă serie: <b>${U.plural(wg.best, 'săptămână', 'săptămâni')} la rând</b>.` : ''} <button type="button" class="link-btn" data-action="go" data-tab="settings" data-focus="coach-card">Schimbă obiectivul</button></div>`;
-    drawChart('progress', () => C.renderWeekly($('#chart-weekly'), weeks, goal));
+    if (foldShown('weekly-card')) drawChart('progress', () => C.renderWeekly($('#chart-weekly'), weeks, goal));
   }
 
   function prCardInner(prs) {
@@ -2112,7 +2172,9 @@
         <div>
           <h2 class="card-title">${icon('trophy', 18)} Recorduri recente</h2>
           <p class="card-sub">Comparate doar cu aceeași sală / același aparat</p>
+          <p class="fold-brief">${recent.length ? `${esc(shortName(exInfo(recent[0].exId).name))} ${U.pair(recent[0].kg, recent[0].reps)}, ${fmtDate(recent[0].date)}` : 'Niciun record încă'}</p>
         </div>
+        ${foldBtn('pr-card', 'Recorduri recente')}
         <span class="badge badge-pr">${prs.length} total</span>
       </div>
       ${recent.length ? `<div class="pr-list">${recent.map((p) => `<div class="pr-item">
@@ -2732,6 +2794,8 @@
    * finalul antrenamentului. Se poate minimiza într-o etichetă mică pe margine.
    * Apare doar cât ai un antrenament în lucru pe ecran; dispare când scrii
    * (tastatura deschisă) sau când e deschisă o fereastră.
+   * Nu stă peste serii. Telefon: un rând lipit deasupra meniului de jos, iar în pauză
+   * intră în rândul cronometrului. Calculator: în bara antrenamentului, sus.
    * ===================================================================== */
   const Fab = {
     el: null, press: false, pressEnd: null,
@@ -2771,7 +2835,8 @@
       flat.forEach((f, k) => { if (f.st.done) lastDone = k; });
       let t = flat.slice(lastDone + 1).find((f) => !f.st.done) || flat.find((f) => !f.st.done);
       if (!t) return { kind: 'finish', label: 'Gata — salvează antrenamentul' };
-      return { kind: 'set', exIdx: t.i, key: t.j, label: 'Seria ' + (t.j + 1) + ' · ' + shortName(exInfo(t.wex.exId).name) };
+      const set = 'Seria ' + (t.j + 1); const ex = shortName(exInfo(t.wex.exId).name);
+      return { kind: 'set', exIdx: t.i, key: t.j, set, ex, label: set + ' · ' + ex };
     },
     visible() {
       if (!this.el || !unlocked || currentTab !== 'log' || !state || !state.draft) return false;
@@ -2788,11 +2853,18 @@
       if (!this.el) return;
       const show = this.visible() && !(this.press && this.el.hidden);
       if (this.el.hidden !== !show) this.el.hidden = !show;
-      document.body.classList.toggle('rt-open', !!(Timer.el && Timer.isOpen()));
-      if (Timer.el && Timer.isOpen()) document.body.style.setProperty('--rt-h', Timer.el.offsetHeight + 'px');
+      const rest = !!(Timer.el && Timer.isOpen());
+      const inTimer = rest && isMobile();
+      const host = inTimer ? $('#rt-go') : (!isMobile() && $('#session-go')) || document.body;
+      if (this.el.parentNode !== host) host.appendChild(this.el);
+      const min = !inTimer && !!(state && state.settings.fabMin);
+      document.body.classList.toggle('rt-open', rest);
+      const h = rest ? Timer.el.offsetHeight : 0;
+      if (rest) document.body.style.setProperty('--rt-h', h + 'px');
+      // cât ocupă rândul de jos pe telefon: mesajele scurte stau deasupra lui
+      document.body.style.setProperty('--dock', (!isMobile() ? 0 : rest ? h : show && !min ? 52 : 0) + 'px');
       if (!show) return;
       const t = this.target();
-      const min = !!state.settings.fabMin;
       this.el.classList.toggle('is-min', min);
       // redesenez doar dacă s-a schimbat ceva (altfel butonul apăsat ar dispărea între mousedown și click)
       const html = min
@@ -2800,7 +2872,7 @@
         : `<div class="fab">
             <button type="button" class="fab-main" data-action="fab-go" aria-label="Mergi la ${esc(t.label)}">
               <span class="fab-ico">${icon(t.kind === 'finish' ? 'flag' : 'down', 17)}</span>
-              <span class="fab-txt"><small>${t.kind === 'finish' ? 'Toate seriile sunt bifate' : 'Seria curentă'}</small><b>${esc(t.kind === 'finish' ? 'Salvează antrenamentul' : t.label)}</b></span>
+              <span class="fab-txt"><small>${t.kind === 'finish' ? 'Toate seriile sunt bifate' : 'Seria curentă'}</small><b>${t.kind === 'finish' ? '<span>Salvează</span> <span class="ft-ex">antrenamentul</span>' : `<span>${t.set}</span><i class="ft-sep"> · </i><span class="ft-ex">${esc(t.ex)}</span>`}</b></span>
             </button>
             <button type="button" class="fab-min" data-action="fab-min" aria-label="Minimizează" title="Minimizează">${icon('x', 13)}</button>
           </div>`;
@@ -3015,6 +3087,13 @@
       el.classList.toggle('is-on');
       commit();
     },
+    'note-toggle': (el) => {
+      noteOpen = !noteOpen;
+      const head = el.closest('.draft-head');
+      head.classList.toggle('is-note', noteOpen);
+      el.outerHTML = noteToggleHTML(state.draft);
+      $('.note-toggle', head).focus({ preventScroll: true });
+    },
     'wtag': (el) => {
       const d = state.draft;
       const t = el.dataset.tag;
@@ -3080,6 +3159,7 @@
       const w = state.workouts.find((x) => x.id === el.dataset.id);
       if (w) {
         state.ui.compareId = w.id;
+        folds.add('cmp-card');
         const first = w.exercises.find((e) => St.hasWork(e));
         if (first) { state.ui.progressEx = first.exId; state.ui.progressGym = 'all'; }
       }
@@ -3101,7 +3181,8 @@
     'deload-stop': () => { state.settings.deloadUntil = U.addDays(U.today(), -1); clearCaches(); commit(); render(); toast('Descărcarea s-a oprit — ținta revine la normal.', 'success'); },
 
     /* --- cronometru --- */
-    'timer-preset': (el) => { ensureAudio(); Timer.start(+el.dataset.sec); },
+    'timer-preset': (el) => { ensureAudio(); Timer.start(+el.dataset.sec); Timer.more(false); },
+    'timer-more': () => Timer.more(!Timer.el.classList.contains('is-more')),
     'timer-toggle': () => { ensureAudio(); Timer.toggle(); },
     'timer-reset': () => Timer.reset(),
     'timer-add': () => Timer.add(15),
@@ -3124,6 +3205,7 @@
     /* --- progres --- */
     'progress-range': (el) => { progressRange = el.dataset.v === 'all' ? 'all' : +el.dataset.v; renderProgressChartCard(); },
     'progress-metric': (el) => { state.ui.progressMetric = el.dataset.v; commit(); renderProgressChartCard(); },
+    'fold': (el) => toggleFold(el.dataset.id),
     'muscle-view': (el) => { state.ui.muscleView = el.dataset.v; commit(); renderMuscleCard(); },
     'vol-week': (el) => { volWeek = U.addDays(volWeek, 7 * +el.dataset.dir); renderMuscleCard(); },
     'share-workout': (el) => openShare(el.dataset.id),
@@ -4311,7 +4393,10 @@
     document.addEventListener('focusout', onFocusOut);
     window.addEventListener('hashchange', onRoute);
     document.addEventListener('visibilitychange', () => Wake.update());
-    mqMobile.addEventListener('change', () => { if (unlocked && currentTab === 'log') renderLog(); });
+    mqMobile.addEventListener('change', () => {
+      fresh.delete('progress');                     // graficele din părțile închise pe telefon se desenează la trecerea pe lat
+      if (unlocked && (currentTab === 'log' || currentTab === 'progress')) render();
+    });
 
     // Durata antrenamentului în lucru se actualizează în rezumat.
     setInterval(() => {

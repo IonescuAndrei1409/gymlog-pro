@@ -31,6 +31,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
 
 /* Setările se deschid din Cont. */
 const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await p.click('#view-account .sect-link'); await p.waitForSelector('#view-settings.is-active'); };
+/* Progres pe telefon: părțile secundare sunt restrânse; le deschide pe cele cerute, ca utilizatorul. */
+const unfold = async (p, ...ids) => { for (const id of ids) if (await p.$(`#${id}:not(.is-open) .fold-btn`)) await p.click(`#${id} .fold-btn`); };
 async function newPage(browser, viewport, init, { splash, touch } = {}) {
   const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', locale: 'ro-RO', hasTouch: !!touch, isMobile: !!touch });
   // SDK-ul Firebase din copia locală; nicio cerere spre serverele Google.
@@ -323,6 +325,7 @@ async function fitReport(page) {
     await page.click('#finish-card [data-action="save-workout"]');
     await page.waitForTimeout(300);
     await page.click('.tab[data-tab="progress"]');
+    await unfold(page, 'donut-card');
     await page.waitForSelector('#donut-card .legend-item');
     await page.click('#donut-card [data-action="donut-range"][data-v="last"]');
     const abd = await page.evaluate(() => [...document.querySelectorAll('#donut-card .legend-item')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).find((t) => t.startsWith('Abdomen')));
@@ -350,6 +353,7 @@ async function fitReport(page) {
     await page.selectOption('#cx-group', 'cvadriceps');
     await page.click('[data-action="cx-save"]');
     await page.click('.tab[data-tab="progress"]');
+    await unfold(page, 'donut-card');
     await page.waitForSelector('#donut-card .legend-item');
     const cv = await page.evaluate(() => [...document.querySelectorAll('#donut-card .legend-item')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).find((t) => t.startsWith('Cvadriceps')));
     // revin la grupa corectă
@@ -552,6 +556,7 @@ async function fitReport(page) {
       return `${both} cadre cu ambele pagini, gata în ${end.t - moving[0].t} ms de la prima mișcare`;
     });
     await test('7.3 Apăsări rapide pe toate secțiunile: rămâne doar ultima, cu graficele desenate', async () => {
+      await p4.click('.tab[data-tab="progress"]'); await unfold(p4, 'donut-card', 'weekly-card');
       await p4.evaluate(async () => { for (const t of ['progress', 'body', 'account', 'log', 'body', 'progress']) { document.querySelector(`.tab[data-tab="${t}"]`).click(); await new Promise((k) => setTimeout(k, 45)); } });
       await p4.waitForTimeout(900);
       const r = await p4.evaluate(() => {

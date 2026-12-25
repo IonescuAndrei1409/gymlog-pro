@@ -253,7 +253,7 @@ const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await
     /* ---------- D. Progres: hartă, volum, 1RM, obiective, imagine (telefon îngust) ---------- */
     async () => {
       const p = await open(320, 700, { settings: { exPrefs: { presa: { goalKg: 200, goalReps: 8 } } } });
-      await p.click('.tab[data-tab="progress"]'); await p.waitForSelector('#muscle-card .body-map');
+      await p.click('.tab[data-tab="progress"]'); await p.click('#muscle-card .fold-btn'); await p.waitForSelector('#muscle-card .body-map');   // pe telefon harta se deschide la atingere
       await p.test('D1 Harta: refacere și volum pe săptămână, cu navigare', async () => {
         const groups = await p.$$eval('.body-map .bm-m', (a) => new Set(a.map((x) => x.dataset.group)).size);
         const rec = (await p.textContent('#muscle-card .ms-list')).replace(/\s+/g, ' ').trim();
@@ -283,7 +283,7 @@ const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await
       });
       await p.test('D4 Nimic nu depășește lățimea la 320 px (toate paginile + ferestrele noi)', async () => {
         const bad = [];
-        for (const t of ['log', 'history', 'progress', 'body', 'account', 'settings']) { if (t === 'settings') await settings(p); else await p.click(`.tab[data-tab="${t}"]`); await p.waitForTimeout(120); const o = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); if (o > 0) bad.push(t + ':' + o); }
+        for (const t of ['log', 'history', 'progress', 'body', 'account', 'settings']) { if (t === 'settings') await settings(p); else await p.click(`.tab[data-tab="${t}"]`); if (t === 'progress') await p.$$eval('#view-progress .fold:not(.is-open) > .fold-btn, #view-progress .fold:not(.is-open) > .card-head > .fold-btn', (a) => a.forEach((b) => b.click())); await p.waitForTimeout(120); const o = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); if (o > 0) bad.push(t + ':' + o); }
         await p.click('.tab[data-tab="log"]'); await start(p, 'legs');
         const chk = async (n) => { const o = await p.evaluate(() => { const b = document.querySelector('.modal-body'); return b ? b.scrollWidth - b.clientWidth : document.documentElement.scrollWidth - innerWidth; }); if (o > 1) bad.push(n + ':' + o); };
         await chk('sesiune');

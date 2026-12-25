@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%238b7cff'/%3E%3Cpath d='M19 22v20M45 22v20M12 27v10M52 27v10M19 32h26' stroke='%230d0a24' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
 
   <!-- Aplicație instalabilă pe telefon (PWA): iconițe + mod ecran complet -->
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="apple-touch-icon" href="icons/gymlog-180.png">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -138,7 +138,9 @@
   </main>
 
   <!-- ============================ CRONOMETRU DE PAUZĂ (plutitor) ============================ -->
+  <!-- Calculator: card plutitor. Telefon: un singur rând deasupra meniului de jos (.rt-bar, .rt-go, .rt-more sunt doar acolo). -->
   <aside class="rest-timer" id="rest-timer" aria-label="Cronometru de pauză" aria-hidden="true">
+    <span class="rt-bar" aria-hidden="true"></span>
     <div class="rt-ring">
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <circle class="bg" cx="50" cy="50" r="44" fill="none" stroke-width="8"/>
@@ -155,10 +157,14 @@
       </div>
       <div class="rt-controls">
         <button type="button" class="rt-main" data-action="timer-toggle" id="rt-toggle">Pauză</button>
-        <button type="button" data-action="timer-reset">Reset</button>
-        <button type="button" data-action="timer-add">+15s</button>
+        <button type="button" class="rt-reset" data-action="timer-reset">Reset</button>
+        <button type="button" class="rt-add" data-action="timer-add">+15s</button>
       </div>
     </div>
+    <div class="rt-go" id="rt-go"></div>
+    <button type="button" class="icon-btn rt-more" data-action="timer-more" aria-expanded="false" aria-label="Durata pauzei și Reset">
+      <svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
+    </button>
     <button type="button" class="icon-btn xs rt-close" data-action="timer-close" aria-label="Închide cronometrul">
       <svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>

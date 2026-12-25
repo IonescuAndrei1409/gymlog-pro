@@ -102,9 +102,9 @@ Aplicația e o **PWA**. O deschizi o singură dată de pe link-ul `https` și o 
 │   └── vendor/             copii locale Chart.js 4.6.1, Tailwind 4.3.5, Firebase 13.4.0 (pentru lucru offline)
 ├── sw.js                   service worker: salvează aplicația pe dispozitiv → merge fără internet (PWA)
 ├── manifest.webmanifest    nume, iconițe, culori → aplicația se poate instala pe telefon
-├── icons/                  iconițele aplicației + codul QR
+├── icons/                  iconițele aplicației (violet #8B7CFF; 192, 512, 512 maskable, 180 pentru iPhone) + codul QR
 ├── firestore.rules         regulile de securitate Firestore (se publică din Firebase Console)
-├── tests/                  teste automate: ui, coach, coach-ui, update, rules, account
+├── tests/                  teste automate: ui, layout, coach, coach-ui, update, rules, account
 └── README.md
 ```
 
@@ -131,6 +131,7 @@ Testele automate sunt în `tests/` și rulează pe un server local, cu date de t
 | Fișier | Ce verifică | Cum rulează |
 |---|---|---|
 | `tests/ui.test.js` | logarea fără „flash”, sesiune falsă, zecimale și drop-set la 320 / 360 / 390 px, starea exercițiilor, butonul plutitor, navigarea pe telefon, recuperarea antrenamentului, salvarea, exercițiile proprii, graficul pe grupe, migrarea datelor vechi, import cu XSS, pagina Antrenament la 8 lățimi (320–1920 px), trecerea între secțiuni, animația de pornire, pagina Cont, avertizarea când salvarea nu merge | invitat, fără Firebase |
+| `tests/layout.test.js` | așezarea în pagină la 320 / 360 / 390 px și pe calculator: butonul „Seria curentă” și cronometrul nu acoperă seriile, starea exercițiului, bara din rezumat, părțile restrânse din Progres, iconițele | invitat, fără Firebase |
 | `tests/coach.test.js` | calculele din `coach.js` și `stats.js`: ținte, obiectivul săptămânal, durata estimată, rezumatul lunii, stagnare, volum, refacere, discuri, CSV | Node, fără browser |
 | `tests/coach-ui.test.js` | tehnicile de antrenament în interfață, la 320 / 360 / 390 px și pe desktop | invitat, fără Firebase |
 | `tests/update.test.js` | actualizarea automată: se aplică singură, așteaptă dacă scrii, păstrează antrenamentul; versiunea e crescută față de ce e publicat | invitat, fără Firebase |
