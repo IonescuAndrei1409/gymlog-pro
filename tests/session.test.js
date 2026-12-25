@@ -188,6 +188,18 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
         const r = await p.evaluate(() => { const a = document.querySelector('.session-total').getBoundingClientRect(); const b = document.getElementById('rt-time').getBoundingClientRect(); return { top: a.top < 130, low: b.top > innerHeight - 110, la: document.querySelector('.session-total').textContent, lb: document.getElementById('rt-label').textContent }; });
         assert(r.top && r.low && /durată/.test(r.la) && /Pauză între serii/.test(r.lb), J(r)); return `„${r.la.trim()}” / „${r.lb.trim()}”`;
       });
+      await p.test('P6 Marcajul din meniu stă pe secțiunea deschisă, oricât de lat e textul cu minutele', async () => {
+        const off = []; const check = async (n) => {
+          while (await p.$('#main.is-switching')) await new Promise((r) => setTimeout(r, 50));
+          await p.clock.runFor(1100); await new Promise((r) => setTimeout(r, 400));
+          const d = await p.evaluate(() => { const a = document.querySelector('.tab.is-active').getBoundingClientRect(); const b = document.querySelector('.tab-pill').getBoundingClientRect(); return [Math.round(b.left - a.left), Math.round(b.width - a.width)]; });
+          if (Math.abs(d[0]) > 1 || Math.abs(d[1]) > 1) off.push(n + ': ' + d);
+        };
+        for (const t of ['progress', 'account', 'log', 'history', 'body']) { await p.click(`.tab[data-tab="${t}"]`); await check(t); }
+        await p.clock.runFor(10 * 60000); await check('peste 10 minute');
+        await p.click('.tab[data-tab="log"]'); await p.waitForSelector('#finish-card'); await save(p); await check('după salvare');
+        assert(!off.length, off.join(' | ')); return '5 secțiuni, trecerea la două cifre și după salvare';
+      });
       await p.context().close();
     },
     /* ---------- E. Evoluție pe exercițiu ---------- */

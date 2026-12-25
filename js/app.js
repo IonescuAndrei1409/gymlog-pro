@@ -25,7 +25,7 @@
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
-  const APP_VERSION = '2.5.0';
+  const APP_VERSION = '2.5.1';
   const BASE_TITLE = document.title;
   let state = null;
   let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
@@ -471,8 +471,8 @@
     if (m) $$('[data-duration]').forEach((e) => { if (e.textContent !== String(m)) e.textContent = m; });
     const live = $('#tab-live');
     const show = !!t && currentTab !== 'log';
-    if (live.hidden === show) live.hidden = !show;
-    if (show) live.textContent = Math.floor(t.ms / 60000) + ' min';
+    const txt = show ? Math.floor(t.ms / 60000) + ' min' : '';
+    if (live.hidden === show || live.textContent !== txt) { live.hidden = !show; live.textContent = txt; movePill(); }   // pe calculator, minutele lățesc meniul
   }
   const totalHTML = (d) => { const t = total(d); return t ? `<button type="button" class="session-total" data-action="total-open" title="Durata antrenamentului, cu tot cu pauze"><b data-total>${totalText(t.ms)}</b><small>${icon('clock', 11)} durată</small></button>` : ''; };
   function openTotal() {
