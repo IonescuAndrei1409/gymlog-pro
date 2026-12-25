@@ -18,8 +18,10 @@ Proiect pentru disciplina **Tehnologii de Programare în Internet (TPI)** — te
    - **Intră în cont / Cont nou**, cu email și parolă;
    - **Continuă cu Google**;
    - **Continuă ca invitat**: datele stau doar pe acest dispozitiv.
-3. Orice profil nou, de invitat sau de cont, pornește **gol, doar cu cele 4 șabloane standard**. Istoricul real (9 antrenamente, 22 Sept – 20 Nov 2026) se încarcă din **Setări → Resetează / Încarcă date reale**.
-4. Totul se salvează automat: local (`localStorage`) și, dacă ești în cont, în cloud (Firestore). Pentru backup: **Setări → Export JSON**.
+3. Orice profil nou, de invitat sau de cont, pornește **gol, doar cu cele 4 șabloane standard**. Istoricul real (9 antrenamente, 22 Sept – 20 Nov 2026) se încarcă din **Cont → Backup, import și export → Încarcă date reale**.
+4. Totul se salvează automat: local (`localStorage`) și, dacă ești în cont, în cloud (Firestore). Pentru backup: **Cont → Backup, import și export → Export JSON**.
+
+**Animația de pornire** (un braț care ridică o ganteră, apoi logo-ul) apare doar când aplicația pornește de la zero: după ce a fost închisă complet sau într-o filă nouă de browser. Nu apare la reîncărcare sau la actualizarea automată. O atingere o sare.
 
 **Fără internet?** Tailwind, Chart.js și Firebase se iau de pe CDN. Dacă CDN-ul nu răspunde, pagina folosește automat copiile locale din `js/vendor/`.
 
@@ -27,7 +29,7 @@ Proiect pentru disciplina **Tehnologii de Programare în Internet (TPI)** — te
 
 ## Conturi și sincronizare (Firebase)
 
-- **Autentificare:** email + parolă (cu „Am uitat parola”) sau Google. Contul se poate face oricând din **Setări → Cont**.
+- **Autentificare:** email + parolă (cu „Am uitat parola”) sau Google. Contul se poate face oricând din pagina **Cont**.
 - **Username unic:** se alege la crearea contului (3–20 caractere: litere mici, cifre, „.” și „_”). Disponibilitatea se verifică pe loc. Conturile mai vechi, fără username, îl aleg la prima logare. După logare apare un salut scurt: „Salut, *username*! Gata pentru antrenamentul de azi?”.
 - **Parolă:** minim 8 caractere, cu litere și cifre. La crearea contului se trimite și un email de confirmare a adresei.
 - **Datele unui cont se afișează doar după verificarea sesiunii** de către Firebase. Cât timp e deschis ecranul de logare, aplicația din spate e goală și nu poate fi accesată nici cu tastatura.
@@ -57,7 +59,7 @@ Proiect pentru disciplina **Tehnologii de Programare în Internet (TPI)** — te
 
 Aplicația e o **PWA**. O deschizi o singură dată de pe link-ul `https` și o instalezi pe ecranul principal. Apoi pornește cu iconiță proprie, pe tot ecranul, **fără internet**.
 
-- **Android (Chrome):** deschide link-ul → **⋮ → Instalează aplicația**. Sau, din aplicație: **Setări → Aplicație pe telefon → Instalează aplicația**.
+- **Android (Chrome):** deschide link-ul → **⋮ → Instalează aplicația**. Sau, din aplicație: **Cont → Aplicație pe telefon → Instalează aplicația**.
 - **iPhone (Safari):** deschide link-ul → **Partajează → Adaugă pe ecranul principal**.
 
 **De știut:**
@@ -77,7 +79,7 @@ Aplicația e o **PWA**. O deschizi o singură dată de pe link-ul `https` și o 
 | **Istoric** | <ul><li>**calendarul lunii**: zile colorate după tipul antrenamentului</li><li>click pe o zi → sare la antrenamentul respectiv</li><li>rezumatul lunii</li><li>antrenamente grupate pe luni, cu recorduri și durată</li><li>Editează / Repetă / Șterge</li><li>**imagine de distribuit** cu rezumatul antrenamentului, creată pe dispozitiv</li></ul> |
 | **Progres** | <ul><li>KPI: total antrenamente, frecvență/săptămână, PR-uri luna aceasta, cel mai mare progres</li><li>grafic pe exercițiu cu **filtru 30 de zile / 3 luni / Tot** și rezumat în cuvinte simple</li><li>același grafic pentru **1RM estimat** și **volum**</li><li>**harta mușchilor**: refacere estimată și volum pe săptămână</li><li>**obiective** pe exerciții și recorduri pe număr de repetări</li><li>**istoricul recordurilor** la exercițiul ales</li><li>**Azi vs. Tura trecută**</li><li>donut pe grupe musculare: Ultimul antrenament / 7 / 30 / 90 zile / Tot, pe grupe sau pe zone; numără doar seriile de lucru și arată ce grupe n-ai lucrat sau ai sărit</li><li>constanță săptămânală</li><li>recorduri recente</li></ul> |
 | **Corp** | <ul><li>profil: sex, vârstă, înălțime, greutate, obiectiv, activitate</li><li>**IMC** cu bară colorată</li><li>**necesar caloric** + proteine</li><li>graficul greutății</li><li>**greutate țintă**: estimează când o atingi, în ritmul actual</li><li>**măsurători corporale**: talie, piept, braț, coapsă; lista e editabilă</li></ul> |
-| **Setări** | <ul><li>**Cont**: username, stare sincronizare, Sincronizează acum, Ieși din cont</li><li>**Exercițiile mele**: redenumire, schimbarea grupei, ștergere (doar dacă nu e folosit)</li><li>**Ajutor la antrenament**: țintă, RIR, ecran aprins, obiectiv săptămânal, reper de volum, descărcare</li><li>Export / Import JSON</li><li>Export CSV; import CSV cu previzualizare</li><li>Resetează / Încarcă date reale</li><li>Șterge tot</li><li>pauza implicită și sunetul</li><li>editor de șabloane</li><li>săli / aparate</li><li>instalare pe telefon</li></ul> |
+| **Cont** | <ul><li>**contul**: username, email, stare sincronizare, Sincronizează acum, Ieși din cont; ca invitat, „Intră în cont / Creează cont”</li><li>**Setări**, fiecare pe rândul ei, sau toate prin „Vezi toate”:</li><li>**Obiectiv și ținte**: țintă, RIR, ecran aprins, obiectiv săptămânal, reper de volum, descărcare</li><li>**Șabloane de antrenament**: editorul de șabloane</li><li>**Cronometru de pauză**: pauza implicită și sunetul</li><li>**Exercițiile mele**: redenumire, schimbarea grupei, ștergere (doar dacă nu e folosit)</li><li>**Săli / aparate**</li><li>**Backup, import și export**: JSON, CSV cu previzualizare, Încarcă date reale, Șterge tot</li><li>**Aplicație pe telefon**: instalarea</li></ul> |
 
 ---
 
@@ -85,7 +87,7 @@ Aplicația e o **PWA**. O deschizi o singură dată de pe link-ul `https` și o 
 
 ```
 1_Aplicatie/                (repository-ul gymlog-pro)
-├── index.html              structura paginii: antet + navigație + chip de cont, 5 secțiuni, cronometrul, scripturile
+├── index.html              structura paginii: animația de pornire, antet, navigație, secțiunile, cronometrul, scripturile
 ├── css/style.css           design system Dark Mode: tokenuri de culoare, fontul Archivo, componente, adaptare mobil
 ├── js/
 │   ├── data.js             GymData    – exerciții, grupe, săli, 4 șabloane, istoricul real (9 sesiuni), măsurători implicite
@@ -128,7 +130,7 @@ Testele automate sunt în `tests/` și rulează pe un server local, cu date de t
 
 | Fișier | Ce verifică | Cum rulează |
 |---|---|---|
-| `tests/ui.test.js` | logarea fără „flash”, sesiune falsă, zecimale și drop-set la 320 / 360 / 390 px, starea exercițiilor, butonul plutitor, navigarea pe telefon, recuperarea antrenamentului, salvarea, exercițiile proprii, graficul pe grupe, migrarea datelor vechi, import cu XSS, pagina Antrenament la 8 lățimi (320–1920 px), trecerea între secțiuni | invitat, fără Firebase |
+| `tests/ui.test.js` | logarea fără „flash”, sesiune falsă, zecimale și drop-set la 320 / 360 / 390 px, starea exercițiilor, butonul plutitor, navigarea pe telefon, recuperarea antrenamentului, salvarea, exercițiile proprii, graficul pe grupe, migrarea datelor vechi, import cu XSS, pagina Antrenament la 8 lățimi (320–1920 px), trecerea între secțiuni, animația de pornire, pagina Cont, avertizarea când salvarea nu merge | invitat, fără Firebase |
 | `tests/coach.test.js` | calculele din `coach.js` și `stats.js`: ținte, obiectivul săptămânal, durata estimată, rezumatul lunii, stagnare, volum, refacere, discuri, CSV | Node, fără browser |
 | `tests/coach-ui.test.js` | tehnicile de antrenament în interfață, la 320 / 360 / 390 px și pe desktop | invitat, fără Firebase |
 | `tests/update.test.js` | actualizarea automată: se aplică singură, așteaptă dacă scrii, păstrează antrenamentul; versiunea e crescută față de ce e publicat | invitat, fără Firebase |
@@ -184,7 +186,7 @@ Prezentarea se regenerează din `screenshots_prezentare/deck/`. Rulezi întâi `
 ## Pe ce se bazează calculele
 
 - **1RM estimat:** formula Epley, doar la serii de cel mult 12 repetări. E orientativ.
-- **Reperul de 12–20 de serii pe săptămână:** [Baz-Valle și colab., 2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC8884877), pe puține studii cu bărbați tineri antrenați. Se poate schimba din Setări.
+- **Reperul de 12–20 de serii pe săptămână:** [Baz-Valle și colab., 2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC8884877), pe puține studii cu bărbați tineri antrenați. Se poate schimba din Cont → Obiectiv și ținte.
 - **Seriile indirecte la jumătate:** [Pelland și colab., preprint](https://sportrxiv.org/index.php/server/preprint/view/537).
 - **Refacerea musculară:** regulă proprie, simplificată (24 h + 4 h pe serie, maximum 96 h), pornind de la studii în care performanța revine la 48–72 h. Nu e o măsurătoare.
 - **Descărcarea:** sugerată după 6 săptămâni la rând; antrenorii o recomandă de obicei la [4–6 săptămâni](https://pmc.ncbi.nlm.nih.gov/articles/PMC10511399/).

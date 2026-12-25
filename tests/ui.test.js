@@ -29,7 +29,9 @@ async function test(name, fn) {
 }
 function assert(c, msg) { if (!c) throw new Error(msg); }
 
-async function newPage(browser, viewport, init) {
+/* Setările se deschid din Cont. */
+const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await p.click('#view-account .sect-link'); await p.waitForSelector('#view-settings.is-active'); };
+async function newPage(browser, viewport, init, { splash } = {}) {
   const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', locale: 'ro-RO' });
   // SDK-ul Firebase din copia locală; nicio cerere spre serverele Google.
   await ctx.route(/https:\/\/www\.gstatic\.com\/firebasejs\/13\.4\.0\/(firebase-[a-z]+-compat\.js)/, (r) => {
@@ -37,6 +39,7 @@ async function newPage(browser, viewport, init) {
     r.fulfill({ path: path.join(ROOT, 'js/vendor', f), contentType: 'text/javascript' });
   });
   await ctx.route((u) => /(^|\.)(googleapis\.com|firebaseapp\.com|google\.com)$/.test(u.hostname), (r) => r.abort());
+  if (!splash) await ctx.addInitScript(() => { sessionStorage.setItem('gymlog-pro/started', '1'); });   // animația de pornire are testele ei (8.x)
   if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
@@ -340,7 +343,7 @@ async function fitReport(page) {
   });
 
   await test('3.13 „Exercițiile mele”: schimbarea grupei recalculează graficul; ștergerea e blocată dacă e folosit', async () => {
-    await page.click('.tab[data-tab="settings"]');
+    await settings(page);
     await page.waitForSelector('#myex-card');
     const row = await page.$eval('#myex-card .tpl-row', (r) => ({ txt: r.textContent.replace(/\s+/g, ' ').trim(), del: r.querySelector('[data-action="cx-delete"]').disabled }));
     await page.click('#myex-card [data-action="cx-edit"]');
@@ -350,7 +353,7 @@ async function fitReport(page) {
     await page.waitForSelector('#donut-card .legend-item');
     const cv = await page.evaluate(() => [...document.querySelectorAll('#donut-card .legend-item')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).find((t) => t.startsWith('Cvadriceps')));
     // revin la grupa corectă
-    await page.click('.tab[data-tab="settings"]');
+    await settings(page);
     await page.click('#myex-card [data-action="cx-edit"]');
     await page.selectOption('#cx-group', 'abdomen');
     await page.click('[data-action="cx-save"]');
@@ -410,7 +413,7 @@ async function fitReport(page) {
       for (const w of [768, 820, 849, 899, 900, 960, 1024, 1100, 1151, 1152, 1280, 1920]) {
         await p2.setViewportSize({ width: w, height: 900 });
         await p2.waitForTimeout(400);          // graficele se redimensionează puțin după fereastră
-        const r = await p2.evaluate(() => { const c = document.querySelector('#acct-chip').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, chip: c.width > 0 && c.right <= innerWidth }; });
+        const r = await p2.evaluate(() => { const c = document.querySelector('#acct-tab').getBoundingClientRect(); const b = document.querySelector('.brand').getBoundingClientRect(); const t = document.querySelector('.tabs').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, chip: c.width > 0 && c.right <= innerWidth && b.right <= t.left }; });
         if (r.over > 0 || !r.chip) out.push(`${w}px: +${r.over}, buton de cont ${r.chip ? 'vizibil' : 'ascuns'}`);
       }
       await p2.setViewportSize({ width: 1280, height: 900 });
@@ -486,11 +489,12 @@ async function fitReport(page) {
         workouts: [{ id: 'a/b/../c', date: '2026-12-01', title: x, note: x, tags: [x], templateId: 'evil', exercises: [{ exId: 'c-x', note: x, gym: x, tags: [x], sets: [{ kg: '1e9', reps: 10, done: true }] }] }] };
       const file = path.join(SHOTS, '_import_test.json');
       fs.writeFileSync(file, JSON.stringify(evil));
-      await p3.click('.tab[data-tab="settings"]');
+      await settings(p3);
       await p3.setInputFiles('#import-file', file);
       await p3.click('[data-action="modal-confirm"]');
       await p3.waitForTimeout(300);
-      for (const t of ['log', 'history', 'progress', 'settings']) { await p3.click(`.tab[data-tab="${t}"]`); await p3.waitForTimeout(150); }
+      for (const t of ['log', 'history', 'progress', 'account']) { await p3.click(`.tab[data-tab="${t}"]`); await p3.waitForTimeout(150); }
+      await settings(p3);
       await p3.click('.tab[data-tab="history"]');
       const r = await p3.evaluate(() => ({ xss: window.__xss || 0, css: [...document.querySelectorAll('[style]')].filter((e) => e.getAttribute('style').includes('exemplu.invalid')).length, id: GymApp.state.workouts[0].id, kg: GymApp.state.workouts[0].exercises[0].sets.length, color: GymApp.state.templates.find((t) => t.name.includes('img')).color }));
       fs.unlinkSync(file);
@@ -548,7 +552,7 @@ async function fitReport(page) {
       return `${both} cadre cu ambele pagini, gata în ${end.t - moving[0].t} ms de la prima mișcare`;
     });
     await test('7.3 Apăsări rapide pe toate secțiunile: rămâne doar ultima, cu graficele desenate', async () => {
-      await p4.evaluate(async () => { for (const t of ['progress', 'body', 'settings', 'log', 'body', 'progress']) { document.querySelector(`.tab[data-tab="${t}"]`).click(); await new Promise((k) => setTimeout(k, 45)); } });
+      await p4.evaluate(async () => { for (const t of ['progress', 'body', 'account', 'log', 'body', 'progress']) { document.querySelector(`.tab[data-tab="${t}"]`).click(); await new Promise((k) => setTimeout(k, 45)); } });
       await p4.waitForTimeout(900);
       const r = await p4.evaluate(() => {
         const px = (id) => { const c = document.getElementById(id); if (!c || !c.width) return 0; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n += 1; return n; };
@@ -573,6 +577,90 @@ async function fitReport(page) {
       assert(kept && !r.semn && r.n === n0 + 1, JSON.stringify([kept, n0, r])); return `${n0} → ${r.n} antrenamente în Istoric; săptămâna: ${w}`;
     });
     await p4.context().close();
+  }
+
+  /* ---------------- 8. Pornirea, antetul și pagina Cont (2.3) ---------------- */
+  {
+    const guest = () => { localStorage.setItem('gymlog-pro/session', JSON.stringify({ mode: 'guest' })); };
+    const gone = (p) => p.waitForFunction(() => window.GymApp && GymApp.unlocked && !document.querySelector('#splash'), null, { timeout: 8000 });
+    const p5 = await newPage(browser, { width: 390, height: 844 }, guest, { splash: true });
+    await test('8.1 Pornire: animația apare, logo-ul ajunge în antet, se deschide Antrenament; la reîncărcare nu mai apare', async () => {
+      await p5.goto(URL); await p5.waitForSelector('#splash .sp-bell', { state: 'attached' });
+      const parts = await p5.evaluate(() => ({ anim: document.getAnimations().filter((a) => /^sp(Lift|Pump|Bell|Tile|Word)$/.test(a.animationName)).length, cover: document.elementFromPoint(195, 400).closest('#splash') !== null }));
+      const t0 = Date.now(); await gone(p5); const ms = Date.now() - t0;
+      const r = await p5.evaluate(() => ({ hash: location.hash || '#antrenament', log: document.querySelector('#view-log').classList.contains('is-active'), fly: document.body.classList.contains('splash-fly'), op: getComputedStyle(document.querySelector('.topbar .brand')).opacity }));
+      await p5.reload(); await p5.waitForSelector('.tpl-card'); const again = await p5.$('#splash');
+      assert(parts.anim >= 6 && parts.cover && r.log && r.hash.startsWith('#antrenament') && !r.fly && r.op === '1' && !again && ms < 4500, JSON.stringify({ parts, r, ms, again: !!again }));
+      return `${parts.anim} mișcări, gata după ${(ms / 1000).toFixed(1)} s`;
+    });
+    await test('8.2 Aplicația închisă de tot și redeschisă: animația apare iar; o atingere o sare', async () => {
+      await p5.evaluate(() => sessionStorage.clear()); await p5.reload();
+      await p5.waitForFunction(() => window.GymApp && GymApp.unlocked); const t0 = Date.now();
+      await p5.dispatchEvent('#splash', 'pointerdown'); await gone(p5); const ms = Date.now() - t0;
+      await p5.click('.tpl-card'); await p5.waitForSelector('.session-bar');
+      assert(ms < 700, ms + ' ms'); return `sărită în ${ms} ms, aplicația răspunde imediat`;
+    });
+    await test('8.2b Ultima dată erai în Istoric: după închidere completă, iconița deschide tot Antrenament', async () => {
+      await p5.click('.tab[data-tab="history"]'); await p5.waitForSelector('#view-history.is-active'); await p5.waitForTimeout(400);
+      const start = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8')).start_url;
+      await p5.evaluate(() => sessionStorage.clear()); await p5.goto(new (require('url').URL)(start, URL).href); const sp = !!(await p5.$('#splash')); await gone(p5);
+      const r = await p5.evaluate(() => ({ view: document.querySelector('.view.is-active').id, hash: location.hash }));
+      assert(sp && r.view === 'view-log' && (!r.hash || r.hash === '#antrenament'), JSON.stringify({ sp, ...r })); return `${start} → Antrenament`;
+    });
+    await test('8.3 Dacă scriptul aplicației nu pornește, animația nu blochează ecranul', async () => {
+      await p5.route('**/js/app.js', (x) => x.abort()); await p5.evaluate(() => sessionStorage.clear()); await p5.reload();
+      const v = await p5.evaluate(() => { const a = document.getAnimations().find((x) => x.animationName === 'spSafety'); a.finish(); const s = getComputedStyle(document.querySelector('#splash')); return [s.visibility, s.opacity].join(); });
+      await p5.unroute('**/js/app.js'); assert(v === 'hidden,0', v); return 'se ascunde singură';
+    });
+    await p5.emulateMedia({ reducedMotion: 'reduce' });
+    await test('8.4 „Mișcare redusă”: doar logo-ul, scurt', async () => {
+      await p5.evaluate(() => sessionStorage.clear()); await p5.reload(); await p5.waitForFunction(() => window.GymApp && GymApp.unlocked);
+      const arm = await p5.evaluate(() => { const e = document.querySelector('.sp-body'); return e ? getComputedStyle(e).opacity : '0'; }); const t0 = Date.now(); await gone(p5); const ms = Date.now() - t0;
+      assert(arm === '0' && ms < 1500, arm + ' ' + ms); return `fără braț, dispare în ${ms} ms`;
+    });
+    await p5.emulateMedia({ reducedMotion: 'no-preference' });
+    await test('8.5 Antetul pe telefon: titlul centrat, fără punct de stare și fără buton de cont', async () => {
+      const out = [];
+      for (const w of [320, 360, 390, 412, 600]) {
+        await p5.setViewportSize({ width: w, height: 844 });
+        const r = await p5.evaluate(() => { const b = document.querySelector('.topbar .brand').getBoundingClientRect(); const vis = [...document.querySelector('.topbar-inner').children].filter((e) => !e.matches('.tabs') && e.offsetWidth).map((e) => e.className); return { off: Math.abs((b.left + b.right) / 2 - innerWidth / 2), vis }; });
+        if (r.off > 1 || r.vis.join() !== 'brand') out.push(w + ': ' + JSON.stringify(r));
+      }
+      const tabs = await p5.$$eval('.tab', (a) => a.map((x) => x.textContent.trim()));
+      await p5.setViewportSize({ width: 390, height: 844 });
+      assert(!out.length && tabs.join() === 'Antrenament,Istoric,Progres,Corp,Cont', out.join('; ') + tabs); return `5 lățimi; jos: ${tabs.join(' · ')}`;
+    });
+    await test('8.6 Cont: fiecare rând deschide doar partea lui din Setări, iar înapoi duce unde erai', async () => {
+      const bad = []; const shown = () => p5.$$eval('.settings-grid > .card', (a) => a.filter((x) => x.offsetHeight).map((x) => x.id));
+      await p5.click('.tab[data-tab="account"]'); const rows = await p5.$$eval('.menu-row', (a) => a.map((x) => x.dataset.focus));
+      for (const f of rows) {
+        await p5.click(`.menu-row[data-focus="${f}"]`); await p5.waitForSelector(`#view-settings.is-active #${f}`);
+        const s = await shown(); const on = await p5.$eval('.tab.is-active', (e) => e.dataset.tab);
+        if (s.join() !== f || on !== 'account') bad.push(f + ' → ' + s + ' / ' + on);
+        await p5.click('[data-action="settings-back"]'); await p5.waitForSelector('#view-account.is-active');
+      }
+      await p5.click('.menu-row[data-focus="timer-card"]'); await p5.click('[data-action="rest-default"][data-v="120"]'); const kept = await shown();
+      await p5.click('[data-action="settings-all"]'); const all = await shown();
+      await p5.click('.tab[data-tab="account"]'); const sub = await p5.textContent('.menu-row[data-focus="timer-card"] small');
+      await p5.click('.tab[data-tab="log"]'); if (await p5.$('.session-bar')) await p5.click('[data-action="session-back"]');
+      await p5.click('#view-log .sect-link'); await p5.waitForSelector('#view-settings.is-active'); const tpl = await shown(); const label = (await p5.textContent('[data-action="settings-back"]')).trim();
+      await p5.click('[data-action="settings-back"]'); await p5.waitForSelector('#view-log.is-active');
+      assert(!bad.length && rows.length === 7 && kept.join() === 'timer-card' && all.length === 7 && /^120 s/.test(sub) && tpl.join() === 'templates-card' && label === 'Antrenament', JSON.stringify({ bad, rows, kept, all, sub, tpl, label }));
+      return `${rows.length} rânduri; „Editează” din Antrenament → șabloane → înapoi`;
+    });
+    await p5.context().close();
+    const p6 = await newPage(browser, { width: 390, height: 844 }, guest);
+    await test('8.7 Când salvarea nu mai merge (memorie plină), avertizarea apare în antet; dispare când merge iar', async () => {
+      await p6.goto(URL); await p6.waitForSelector('.tpl-card'); const before = await p6.isVisible('#save-status');
+      const goal = async (v) => { await p6.click('.tab[data-tab="log"]'); await p6.click('[data-action="goal-edit"]'); await p6.click(`[data-action="goal-set"][data-v="${v}"]`); };
+      await p6.evaluate(() => { window.__set = Storage.prototype.setItem; Storage.prototype.setItem = function () { throw new DOMException('plin', 'QuotaExceededError'); }; });
+      await goal(5); await p6.waitForSelector('#save-status:not([hidden])');
+      const r = await p6.evaluate(() => { const e = document.querySelector('#save-status'); const b = e.getBoundingClientRect(); const c = document.querySelector('.topbar .brand').getBoundingClientRect(); return { t: e.title, right: innerWidth - b.right, over: b.left < c.right }; });
+      await p6.click('#save-status'); await p6.waitForSelector('#view-account.is-active'); const line = await p6.textContent('#save-line');
+      await p6.evaluate(() => { Storage.prototype.setItem = window.__set; }); await goal(4); await p6.waitForSelector('#save-status', { state: 'hidden' });
+      assert(!before && r.t === 'Fără salvare automată' && line === r.t && r.right > 0 && r.right < 20 && !r.over, JSON.stringify({ before, r, line })); return `„${r.t}”, apoi dispare`;
+    });
+    await p6.context().close();
   }
 
   await test('6.1 Fără erori în consolă pe parcursul testelor', async () => {

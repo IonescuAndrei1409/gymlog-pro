@@ -94,7 +94,7 @@ const KG = '#ex-list [data-ex="0"] [data-set="0"] [data-field="kg"]';
         await p.evaluate(() => GymApp.Timer.start(90)); const timer = await can();
         await p.click('#rest-timer [aria-label="Închide cronometrul"]'); const afterTimer = await can();
         await p.click('.tab[data-tab="body"]'); await p.fill('#view-body input[inputmode], #view-body input[type="number"]', '80'); await p.evaluate(() => document.activeElement.blur()); const form = await can();
-        await p.click('.tab[data-tab="settings"]'); await p.waitForTimeout(100); const afterForm = await can();
+        await p.click('.tab[data-tab="account"]'); await p.click('#view-account .sect-link'); await p.waitForTimeout(100); const afterForm = await can();
         await p.click('[data-action="clear-all"]'); await p.waitForSelector('#modal-backdrop'); const modal = await can();
         s.publish(); await back(p); await swNew(p); await p.waitForTimeout(5000);
         const still = await ver(p); await p.click('.modal [data-action="modal-close"]'); 

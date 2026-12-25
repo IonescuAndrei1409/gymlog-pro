@@ -25,7 +25,7 @@
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
-  const APP_VERSION = '2.2.0';
+  const APP_VERSION = '2.3.0';
   const BASE_TITLE = document.title;
   let state = null;
   let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
@@ -137,39 +137,49 @@
 
   const isAccount = () => !!(session && session.mode === 'account');
 
-  /* Indicatorul din antet: "Salvat automat" (invitat) sau starea sincronizării (cont). */
+  /* Starea salvării (invitat) sau a sincronizării (cont). Se vede în pagina Cont; în antet apare
+   * doar când ceva nu merge și ai putea pierde date. */
+  let saveLabel = '';
+  let saveFailed = false;
   function setSaveStatus(kind) {
     Wake.update();
-    const el = $('#save-status');
-    if (!el) return;
-    const txt = $('.txt', el);
-    let label;
-    let cls = '';
-    if (kind === 'saving') { label = 'Se salvează…'; cls = 'is-saving'; }
-    else if (kind === 'off') { label = 'Fără salvare automată'; cls = 'is-off'; }
+    let bad = false;
+    if (saveFailed) kind = 'off';
+    if (kind === 'saving') saveLabel = 'Se salvează…';
+    else if (kind === 'off') { saveLabel = 'Fără salvare automată'; bad = true; }
     else if (isAccount()) {
       const st = Sync.status;
       const d = Sync.lastSyncAt;
-      if (st === 'synced') label = 'Sincronizat' + (d ? ' · ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) : '');
-      else if (st === 'offline') { label = 'Offline · se trimite când revine internetul'; cls = 'is-saving'; }
-      else if (st === 'error') { label = 'Eroare de sincronizare'; cls = 'is-off'; }
-      else { label = 'Se sincronizează…'; cls = 'is-saving'; }
+      if (st === 'synced') saveLabel = 'Sincronizat' + (d ? ' · ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) : '');
+      else if (st === 'offline') saveLabel = 'Offline · se trimite când revine internetul';
+      else if (st === 'error') { saveLabel = 'Eroare de sincronizare'; bad = true; }
+      else saveLabel = 'Se sincronizează…';
     } else {
       const d = S.lastSavedAt || new Date();
-      label = 'Salvat automat · ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+      saveLabel = 'Salvat automat · ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
     }
-    el.classList.toggle('is-saving', cls === 'is-saving');
-    el.classList.toggle('is-off', cls === 'is-off');
-    txt.textContent = label;
-    el.title = label;
+    const line = $('#save-line');
+    if (line) line.textContent = saveLabel;
+    const el = $('#save-status');
+    if (!el || kind === 'saving') return;          // problema rămâne afișată până se rezolvă
+    el.hidden = !bad;
+    el.innerHTML = bad ? `${icon('warn', 17)}<span class="txt">${saveLabel}</span>` : '';
+    el.title = bad ? saveLabel : '';
   }
 
   /* ============================== NAVIGAȚIE (hash) ============================== */
-  const TABS = { log: 'antrenament', history: 'istoric', progress: 'progres', body: 'corp', settings: 'setari' };
+  const TABS = { log: 'antrenament', history: 'istoric', progress: 'progres', body: 'corp', account: 'cont', settings: 'setari' };
   const HASH_TO_TAB = Object.fromEntries(Object.entries(TABS).map(([k, v]) => [v, k]));
 
-  function go(tab) {
+  /* Setările nu au buton în bara de jos: se deschid din Cont, care rămâne marcat. */
+  const navTab = (tab) => (tab === 'settings' ? 'account' : tab);
+  let settingsCard = null;       // partea din Setări care se arată singură (ex: 'timer-card'); null = toate
+  let settingsFrom = null;       // de unde ai ajuns în Setări, pentru butonul de întoarcere
+
+  let nextCard = null;
+  function go(tab, focus) {
     const h = '#' + TABS[tab];
+    nextCard = focus || null;
     fresh.delete(tab);
     if (location.hash === h) setTab(tab);
     else location.hash = h; // → hashchange → onRoute → setTab
@@ -215,11 +225,13 @@
     if (!unlocked) return;
     const prev = currentTab;
     const changed = tab !== prev || tab === 'log';
+    if (tab === 'settings') { settingsCard = nextCard; if (prev !== 'settings') settingsFrom = prev; }
+    nextCard = null;
     const y = window.scrollY;
     currentTab = tab;
     state.ui.tab = tab;
     $$('.tab').forEach((a) => {
-      const on = a.dataset.tab === tab;
+      const on = a.dataset.tab === navTab(tab);
       a.classList.toggle('is-active', on);
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
@@ -300,6 +312,7 @@
     else if (tab === 'history') renderHistory();
     else if (tab === 'progress') renderProgress();
     else if (tab === 'body') renderBody();
+    else if (tab === 'account') renderAccount();
     else if (tab === 'settings') renderSettings();
   }
 
@@ -1731,7 +1744,7 @@
     if (!w) return;
     const ok = await confirmModal({
       title: 'Ștergi antrenamentul?',
-      message: `<b>${esc(tplName(w))}</b> din ${U.fmtDateLong(w.date)} va fi șters definitiv (poți face înainte un Export JSON din Setări).`,
+      message: `<b>${esc(tplName(w))}</b> din ${U.fmtDateLong(w.date)} va fi șters definitiv (poți face înainte un Export JSON din Cont → Backup).`,
       confirmText: 'Șterge', danger: true,
     });
     if (!ok) return;
@@ -1759,7 +1772,7 @@
     const ws = state.workouts;
     const head = `<div class="page-head"><div><h1 class="h1">Progres &amp; Statistici</h1><p class="lead">Cum evoluezi, explicat simplu — fără formule.</p></div></div>`;
     if (!ws.length) {
-      el.innerHTML = head + `<div class="card empty"><div class="empty-ico">${icon('chart', 28)}</div><h3>Încă nu există date</h3><p>Salvează primul antrenament sau încarcă datele reale din Setări.</p><button type="button" class="btn btn-primary mt-4" data-action="reset-demo">${icon('reset', 15)} Încarcă datele reale</button></div>`;
+      el.innerHTML = head + `<div class="card empty"><div class="empty-ico">${icon('chart', 28)}</div><h3>Încă nu există date</h3><p>Salvează primul antrenament sau încarcă datele reale.</p><button type="button" class="btn btn-primary mt-4" data-action="reset-demo">${icon('reset', 15)} Încarcă datele reale</button></div>`;
       return;
     }
     const k = St.kpis(ws);
@@ -2358,19 +2371,43 @@
   /* =====================================================================
    * 6. SETĂRI
    * ===================================================================== */
+  /* ---------- Pagina Cont: cine ești + drumul spre fiecare parte din Setări ---------- */
+  function renderAccount() {
+    const s = state.settings;
+    const row = (ico, title, sub, focus) => `<button type="button" class="menu-row" data-action="go" data-tab="settings" data-focus="${focus}"><span class="menu-ico">${icon(ico, 19)}</span><span class="menu-txt"><b>${title}</b><small>${sub}</small></span>${icon('right', 17)}</button>`;
+    $('#view-account').innerHTML = `
+      <div class="page-head"><div><h1 class="h1">Cont</h1></div></div>
+      <div class="acct-grid">
+        ${accountCardHTML()}
+        <section aria-label="Setări">
+          <div class="sect-head"><h2 class="h2">Setări</h2><button type="button" class="sect-link" data-action="go" data-tab="settings">Vezi toate</button></div>
+          <div class="card menu">
+            ${row('target', 'Obiectiv și ținte', `${s.weekGoal} pe săptămână · ținta de azi ${s.target ? 'pornită' : 'oprită'}`, 'coach-card')}
+            ${row('dumbbell', 'Șabloane de antrenament', U.plural(state.templates.length, 'șablon', 'șabloane'), 'templates-card')}
+            ${row('timer', 'Cronometru de pauză', `${s.restSeconds} s · sunet ${s.sound ? 'pornit' : 'oprit'}`, 'timer-card')}
+            ${row('list', 'Exercițiile mele', state.customExercises.length ? U.plural(state.customExercises.length, 'exercițiu creat', 'exerciții create') + ' de tine' : 'Niciun exercițiu creat de tine', 'myex-card')}
+            ${row('gym', 'Săli / aparate', U.plural(state.gyms.length, 'sală', 'săli'), 'gyms-card')}
+            ${row('save', 'Backup, import și export', `${U.plural(state.workouts.length, 'antrenament salvat', 'antrenamente salvate')}`, 'data-card')}
+            ${row('phone', 'Aplicație pe telefon', PWA.installed ? 'Instalată' : 'Cum se instalează', 'pwa-card')}
+          </div>
+        </section>
+      </div>
+      <p class="text-center text-xs muted mt-8">GymLog Pro v${APP_VERSION}</p>`;
+  }
+
   function renderSettings() {
     const el = $('#view-settings');
     const avail = S.isAvailable();
     el.innerHTML = `
-      <div class="page-head"><div><h1 class="h1">Setări &amp; date</h1><p class="lead">Cont, backup, resetare, cronometru, șabloane și săli.</p></div></div>
-      <div class="grid lg:grid-cols-2 gap-4 items-start">
-        ${accountCardHTML()}
-        <div class="card">
+      <button type="button" class="session-back back-link" data-action="settings-back">${icon('left', 18)}<span>${{ log: 'Antrenament', history: 'Istoric', progress: 'Progres', body: 'Corp' }[settingsFrom] || 'Cont'}</span></button>
+      ${settingsCard ? '' : '<div class="page-head"><div><h1 class="h1">Setări</h1><p class="lead">Obiectiv, șabloane, cronometru, săli și backup.</p></div></div>'}
+      <div class="settings-grid ${settingsCard ? 'is-one' : 'grid lg:grid-cols-2 gap-4 items-start'}">
+        <div class="card" id="data-card">
           <div class="card-head"><div><h2 class="card-title">${icon('save', 18)} Datele tale</h2><p class="card-sub">${isAccount() ? 'Salvate pe acest dispozitiv și sincronizate cu contul tău' : avail ? 'Salvate automat în acest browser (localStorage)' : 'localStorage indisponibil — folosește Export JSON'}</p></div></div>
           <div class="grid grid-cols-3 gap-2 mb-3">
             <div class="stat-box"><div class="v">${state.workouts.length}</div><div class="l">antrenamente</div></div>
             <div class="stat-box"><div class="v">${state.weightLog.length}</div><div class="l">cântăriri</div></div>
-            <div class="stat-box"><div class="v">${num(S.sizeKB(), 1)} KB</div><div class="l">spațiu folosit</div></div>
+            <div class="stat-box"><div class="v">${num(S.sizeKB(), 1)}</div><div class="l">KB folosiți</div></div>
           </div>
           <div class="set-row"><div><div class="set-row-title">Export JSON</div><div class="set-row-sub">Descarcă un fișier de backup cu tot istoricul.</div></div><button type="button" class="btn btn-sm" data-action="export">${icon('download', 15)} Export</button></div>
           <div class="set-row"><div><div class="set-row-title">Import JSON</div><div class="set-row-sub">Încarcă un backup (înlocuiește datele actuale).</div></div><button type="button" class="btn btn-sm" data-action="import">${icon('upload', 15)} Import</button></div>
@@ -2382,7 +2419,7 @@
 
         ${pwaCardHTML()}
 
-        <div class="card">
+        <div class="card" id="timer-card">
           <div class="card-head"><div><h2 class="card-title">${icon('timer', 18)} Cronometru de pauză</h2><p class="card-sub">Pornește automat când bifezi o serie</p></div></div>
           <div class="set-row"><div><div class="set-row-title">Pauză implicită</div><div class="set-row-sub">Încălzirea folosește 60s.</div></div>
             <div class="seg">${[60, 90, 120, 180].map((v) => `<button type="button" class="${state.settings.restSeconds === v ? 'is-on' : ''}" data-action="rest-default" data-v="${v}">${v}s</button>`).join('')}</div></div>
@@ -2406,14 +2443,16 @@
 
         ${myExercisesCardHTML()}
 
-        <div class="card">
+        <div class="card" id="gyms-card">
           <div class="card-head"><div><h2 class="card-title">${icon('gym', 18)} Săli / aparate</h2><p class="card-sub">Tag-uri pentru aparatele unde greutățile diferă</p></div></div>
           <div class="chip-row mb-3">${state.gyms.map((g) => `<span class="chip">${esc(g)}${g !== 'General' ? `<button type="button" class="icon-btn xs" data-action="gym-remove" data-gym="${esc(g)}" aria-label="Elimină ${esc(g)}">${icon('x', 11)}</button>` : ''}</span>`).join('')}</div>
           <div class="flex gap-2"><input class="input input-sm" id="gym-new" placeholder="Ex: World Class" autocomplete="off"><button type="button" class="btn btn-sm" data-action="gym-add">${icon('plus', 14)} Adaugă</button></div>
           <div class="info-box">Recordurile și comparațiile se fac <b>doar între sesiuni din aceeași sală</b>: 50 kg la scripetele din „Salsa” nu e același lucru cu 50 kg la „Columbia”.</div>
         </div>
       </div>
+      ${settingsCard ? '<button type="button" class="sect-link settings-all" data-action="settings-all">Toate setările</button>' : ''}
       <p class="text-center text-xs muted mt-8">GymLog Pro v${APP_VERSION} · HTML5 + Tailwind CSS + Chart.js + Vanilla JavaScript · Proiect TPI — „Claude AI and web development”</p>`;
+    if (settingsCard) $$('.settings-grid > .card', el).forEach((c) => { c.hidden = c.id !== settingsCard; });
   }
 
   function coachCardHTML() {
@@ -2534,7 +2573,7 @@
       this.tryUpdate();
     },
     canReload() {
-      if (!S.isAvailable() || this.typed || lastImport || lastSaved) return false;
+      if (!S.isAvailable() || this.typed || lastImport || lastSaved || Splash.active) return false;
       if ($('#modal-backdrop') || Hold.phase === 'run' || (Timer.el && Timer.isOpen())) return false;
       if ($('button[data-label]:disabled')) return false;       // logare în curs (ex: fereastra Google)
       if (document.hidden) return true;
@@ -2829,10 +2868,9 @@
    * EVENIMENTE (delegate pe document)
    * ===================================================================== */
   const ACTIONS = {
-    'go': (el) => {
-      go(el.dataset.tab);
-      if (el.dataset.focus) setTimeout(() => { const t = document.getElementById(el.dataset.focus); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
-    },
+    'go': (el) => go(el.dataset.tab, el.dataset.focus),
+    'settings-back': () => { if (settingsFrom) history.back(); else go('account'); },
+    'settings-all': () => { settingsCard = null; renderSettings(); window.scrollTo({ top: 0, behavior: 'instant' }); },
 
     /* --- antrenament --- */
     'start-template': (el) => startTemplate(el.dataset.id),
@@ -3348,7 +3386,7 @@
     onProfile: (p) => {
       if (!isAccount()) return;
       const u = p && p.username;
-      if (u && u !== session.username) { session.username = u; S.setSession(session); renderAcctChip(); refreshAccountCard(); }
+      if (u && u !== session.username) { session.username = u; S.setSession(session); renderAcctTab(); refreshAccountCard(); }
     },
   };
   let authUnwatch = null;
@@ -3371,10 +3409,11 @@
   function unlockApp() {
     unlocked = true;
     document.body.classList.remove('booting');
-    renderAcctChip();
+    renderAcctTab();
     setSaveStatus(S.isAvailable() ? 'saved' : 'off');
     onRoute();
     PWA.afterUpdate();
+    Splash.ready();
   }
   function setInert(on) {
     ['.topbar', '#main', '#rest-timer', '#fab-root'].forEach((sel) => { const el = $(sel); if (el) el.inert = on; });
@@ -3458,11 +3497,73 @@
     const greet = !!session.username && (fresh || last !== U.today());
     if (!greet) { openSpace(session); return; }
     try { localStorage.setItem(key, U.today()); } catch (e) { /* */ }
+    if (Splash.active) { Splash.say(`Salut, ${session.username}!`); openSpace(session); return; }   // salutul intră în animația de pornire
     showGreeting(session.username, () => {
       if (location.hash.split('/')[0] !== '#antrenament') history.replaceState(null, '', '#antrenament');
       openSpace(session);
     });
   }
+
+  /* ---------- Animația de pornire (desenul e în index.html, mișcarea în style.css) ----------
+   * Rulează doar când aplicația pornește de la zero. Aici se decide când pleacă: după ce s-a terminat
+   * ȘI aplicația e gata în spate. La final, logo-ul zboară la locul lui (antet sau ecranul de logare).
+   * O atingere o sare. */
+  const Splash = {
+    el: null, isReady: false, hurry: false, formed: false, going: false, text: '',
+    init() {
+      this.el = $('#splash');
+      if (!this.el) return;
+      this.el.addEventListener('pointerdown', () => { this.hurry = true; if (this.isReady) this.leave(); });
+      setTimeout(() => this.leave(), 5500);        // cont verificat greu (rețea slabă): nu ținem utilizatorul pe loc
+    },
+    get active() { return !!this.el && !this.going; },
+    say(text) { this.text = text; },
+    ready() {
+      if (!this.el || this.isReady) return;
+      this.isReady = true;
+      if (this.hurry) { this.leave(); return; }
+      const word = $('.sp-word', this.el);
+      const run = word.getAnimations ? word.getAnimations()[0] : null;
+      Promise.resolve(run && run.finished).catch(() => {}).then(() => {
+        if (!this.active) return;
+        this.formed = true;
+        const say = $('.sp-say', this.el);
+        say.textContent = this.text;
+        say.classList.toggle('is-on', !!this.text);
+        setTimeout(() => this.leave(), this.text ? 850 : calmMotion.matches ? 450 : 240);
+      });
+    },
+    leave() {
+      if (!this.active) return;
+      this.going = true;
+      const el = this.el;
+      el.classList.add('is-leaving');
+      const done = () => { if (!this.el) return; this.el = null; el.remove(); document.body.classList.remove('splash-fly'); };
+      const brand = $(unlocked ? '.topbar .brand' : '.auth-screen .auth-brand');
+      if (!el.animate || calmMotion.matches || !this.formed || !brand) {
+        if (!el.animate) { done(); return; }
+        el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' }).onfinish = done;
+      } else {
+        const o = { duration: 460, easing: 'cubic-bezier(0.6, 0, 0.15, 1)', fill: 'forwards' };
+        const tile = $('.sp-tile', el); const word = $('.sp-word', el);
+        const mark = $('.brand-mark', brand).getBoundingClientRect(); const name = $('.brand-name', brand);
+        const a = tile.getBoundingClientRect(); const w = word.getBoundingClientRect(); const n = name.getBoundingClientRect();
+        // o copie a logo-ului, în pixeli de ecran (originalul stă într-o scenă scalată)
+        const fly = tile.cloneNode(true);
+        fly.className = 'sp-fly';
+        Object.assign(fly.style, { left: a.left + 'px', top: a.top + 'px', width: a.width + 'px', height: a.height + 'px', borderRadius: a.width * 0.31 + 'px' });
+        el.appendChild(fly);
+        $('.sp-stage', el).style.visibility = 'hidden';
+        const k = parseFloat(getComputedStyle(name).fontSize) / parseFloat(getComputedStyle(word).fontSize);
+        document.body.classList.add('splash-fly');
+        fly.animate([{ transform: 'none' }, { transform: `translate(${mark.left - a.left}px, ${mark.top - a.top}px) scale(${mark.width / a.width})` }], { duration: 340, easing: o.easing, fill: 'forwards' });
+        word.animate([{ transform: 'none' }, { transform: `translate(${n.left - w.left}px, ${n.top + n.height / 2 - w.top - w.height / 2}px) scale(${k})` }], o);
+        $('.sp-say', el).animate([{ opacity: 0 }], { duration: 120, fill: 'forwards' });
+        $('.sp-bg', el).animate([{ opacity: 1 }, { opacity: 0 }], o).onfinish = done;
+      }
+      setTimeout(done, 1200);                      // siguranță: pagină ascunsă, animații oprite
+    },
+  };
 
   function withTimeout(p, ms) {
     return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
@@ -3513,34 +3614,29 @@
     openWelcome({ closable: false });
   }
 
-  /* ---------- Cipul din antet ---------- */
-  function renderAcctChip() {
-    const el = $('#acct-chip');
-    if (!el) return;
-    if (isAccount()) {
-      const who = session.username ? '@' + session.username : (session.email || session.name || 'Cont');
-      el.innerHTML = `<span class="acct-avatar">${esc((session.username || who).replace('@', '').charAt(0).toUpperCase())}</span><span class="acct-name">${esc(who)}</span>`;
-      el.title = 'Conectat ca ' + who + (session.email && session.username ? ' (' + session.email + ')' : '') + ' — deschide setările contului';
-    } else if (session) {
-      el.innerHTML = `${icon('user', 15)}<span class="acct-name">Invitat</span>`;
-      el.title = 'Folosești aplicația ca invitat — intră în cont din Setări';
-    } else {
-      el.innerHTML = '';
-    }
+  /* ---------- Iconița „Cont” din bara de navigare: inițiala contului sau silueta de invitat ---------- */
+  const GUEST_SVG = '<svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="9.8" r="3"/><path d="M6.2 19.3c1-2.7 3.1-4 5.8-4s4.8 1.3 5.8 4"/></svg>';
+  const accountInitial = () => (session.username || session.email || session.name || 'C').charAt(0).toUpperCase();
+  function renderAcctTab() {
+    const tab = $('#acct-tab');
+    if (!tab) return;
+    const acc = isAccount();
+    $('#tab-ava').innerHTML = acc ? `<b>${esc(accountInitial())}</b>` : GUEST_SVG;
+    tab.title = acc ? 'Conectat ca ' + (session.username ? '@' + session.username : session.email || session.name || '') : 'Folosești aplicația ca invitat';
   }
   function refreshAccountCard() {
     const card = $('#account-card');
-    if (card && currentTab === 'settings') card.outerHTML = accountCardHTML();
+    if (card && currentTab === 'account') card.outerHTML = accountCardHTML();
   }
 
-  /* ---------- Cardul "Cont" din Setări ---------- */
+  /* ---------- Cardul de cont (pagina Cont) ---------- */
   function accountCardHTML() {
     if (!isAccount()) {
       const can = Sync.available();
       return `<div class="card" id="account-card">
-        <div class="card-head"><div><h2 class="card-title">${icon('user', 18)} Cont</h2><p class="card-sub">Folosești aplicația ca <b>invitat</b></p></div></div>
-        <div class="info-box mt-0">Ca invitat, datele stau doar pe acest dispozitiv. Cu un cont le ai pe telefon și pe laptop, sincronizate automat — și merg în continuare fără internet.</div>
-        ${can ? `<button type="button" class="btn btn-primary mt-3" data-action="auth-open">${icon('login', 16)} Intră în cont / Creează cont</button>`
+        <div class="acct-head"><span class="acct-avatar">${icon('user', 26)}</span><div class="min-w-0"><h2 class="acct-who">Invitat</h2><p class="card-sub" id="save-line">${saveLabel}</p></div></div>
+        <p class="acct-note">Datele stau doar pe acest dispozitiv. Cu un cont le ai pe telefon și pe laptop, sincronizate automat, și merg în continuare fără internet.</p>
+        ${can ? `<button type="button" class="btn btn-primary w-full mt-4" data-action="auth-open">${icon('login', 16)} Intră în cont / Creează cont</button>`
           : `<p class="field-hint mt-3">${esc(Sync.unavailableReason())}</p>`}
       </div>`;
     }
@@ -3554,9 +3650,8 @@
       off: `${icon('cloud', 15)} Se conectează…`,
     }[st] || '';
     return `<div class="card" id="account-card">
-      <div class="card-head"><div><h2 class="card-title">${icon('user', 18)} Cont</h2>
-        <p class="card-sub">${session.username ? `<b>@${esc(session.username)}</b> · ` : ''}${esc(session.email || session.name || '')}</p></div></div>
-      <div class="flex items-center gap-2 text-sm" id="sync-line">${stTxt}</div>
+      <div class="acct-head"><span class="acct-avatar">${esc(accountInitial())}</span><div class="min-w-0"><h2 class="acct-who">${esc(session.username ? '@' + session.username : session.name || 'Contul meu')}</h2><p class="card-sub acct-mail">${esc(session.email || '')}</p></div></div>
+      <div class="flex items-center gap-2 text-sm mt-4" id="sync-line">${stTxt}</div>
       <p class="field-hint mt-2">Datele se salvează întâi pe dispozitiv, apoi în cont. Pe orice telefon sau laptop pe care intri în cont vezi aceleași antrenamente.</p>
       <div class="flex flex-wrap gap-2 mt-3">
         <button type="button" class="btn btn-sm" data-action="sync-now">${icon('reset', 14)} Sincronizează acum</button>
@@ -3625,7 +3720,7 @@
     if (v === 'username') {
       const st = authData.status || '';
       return `${close}${brand}<h1 class="auth-title" id="auth-title">${authData.mandatory ? 'Alege-ți username-ul' : 'Schimbă username-ul'}</h1>
-        <p class="auth-lead">${authData.mandatory ? 'Contul tău nu are încă un username. ' : ''}E unic, apare în aplicație și îl poți schimba oricând din Setări.</p>
+        <p class="auth-lead">${authData.mandatory ? 'Contul tău nu are încă un username. ' : ''}E unic, apare în aplicație și îl poți schimba oricând din Cont.</p>
         <div class="auth-form">
           <label class="field"><span class="field-label">Username</span>
             <span class="input-prefix"><span>@</span><input class="input" id="auth-username" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(authUser || session && session.username || '')}" placeholder="ex: andrei.fit"></span>
@@ -3675,7 +3770,7 @@
         <button type="button" class="btn btn-google w-full" data-action="auth-google">${GOOGLE_SVG} Continuă cu Google</button>` : ''}
       ${v !== 'reset' && !authOpts.closable ? `<div class="auth-or"><span>${can ? 'sau fără cont' : ''}</span></div>
         <button type="button" class="btn w-full" data-action="auth-guest">${icon('user', 16)} Continuă ca invitat</button>
-        <p class="field-hint text-center mt-2">Ca invitat, datele stau doar pe acest dispozitiv. Îți poți face cont oricând din Setări.</p>` : ''}`;
+        <p class="field-hint text-center mt-2">Ca invitat, datele stau doar pe acest dispozitiv. Îți poți face cont oricând din pagina Cont.</p>` : ''}`;
   }
 
   function renderWelcome() {
@@ -3695,6 +3790,7 @@
     const first = authView === 'username' || authView === 'signup' ? $('#auth-username') : $('#auth-email');
     if (first && !first.value && !isMobile()) setTimeout(() => first.focus(), 30);
     if (authView === 'username' && $('#auth-username') && $('#auth-username').value) checkUsernameLive($('#auth-username'));
+    if (authView !== 'checking') Splash.ready();
   }
 
   /* Salutul de după logare: scurt (≈1,3 s), se poate sări cu o atingere; fără animație dacă
@@ -3848,7 +3944,7 @@
     authUser = '';
     if (wasMandatory) { enterApp(true); return; }
     closeWelcome();
-    renderAcctChip();
+    renderAcctTab();
     refreshAccountCard();
     toast('Username-ul tău este acum @' + esc(name) + '.', 'success');
   }
@@ -4182,13 +4278,15 @@
 
   /* ============================== PORNIRE ============================== */
   function init() {
+    Splash.init();
     C.init();
     PWA.init();
     state = D.createEmptyState();          // nimic afișat până nu știm cine folosește aplicația
     Timer.mount();
     Fab.mount();
 
-    S.onSaved(() => { setSaveStatus('saved'); if (isAccount() && unlocked) Sync.notifyChange(); });
+    S.onSaveFailed(() => { saveFailed = true; setSaveStatus('off'); });
+    S.onSaved(() => { saveFailed = false; setSaveStatus('saved'); if (isAccount() && unlocked) Sync.notifyChange(); });
     Sync.onStatus(() => { if (!unlocked) return; setSaveStatus('saved'); refreshAccountCard(); });
 
     document.addEventListener('click', onClick);

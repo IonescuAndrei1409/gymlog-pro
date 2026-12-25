@@ -27,6 +27,7 @@
   let timer = null;
   let pending = null;
   let lastSavedAt = null;
+  const failListeners = [];
   const listeners = [];
 
   function isAvailable() {
@@ -254,7 +255,7 @@
     out.settings.exPrefs = normExPrefs(st.exPrefs);
 
     const ui = s.ui && typeof s.ui === 'object' ? s.ui : {};
-    if (['log', 'history', 'progress', 'body', 'settings'].includes(ui.tab)) out.ui.tab = ui.tab;
+    if (['log', 'history', 'progress', 'body', 'account', 'settings'].includes(ui.tab)) out.ui.tab = ui.tab;
     if (typeof ui.progressEx === 'string') out.ui.progressEx = ui.progressEx.slice(0, 80);
     if (typeof ui.progressGym === 'string') out.ui.progressGym = ui.progressGym.slice(0, LIMITS.gym);
     if (['last', 7, 30, 90, 0].includes(ui.donutRange)) out.ui.donutRange = ui.donutRange;
@@ -312,7 +313,8 @@
       listeners.forEach((fn) => fn(lastSavedAt, scope));
       return true;
     } catch (e) {
-      console.error('[GymLog] Salvarea a eșuat', e);
+      console.warn('[GymLog] Salvarea a eșuat', e);
+      failListeners.forEach((fn) => fn(e));
       return false;
     }
   }
@@ -329,6 +331,7 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
 
   function onSaved(fn) { listeners.push(fn); }
+  function onSaveFailed(fn) { failListeners.push(fn); }     // ex: memoria browserului e plină
 
   function sizeKB() {
     try { return ((global.localStorage.getItem(keyFor(scope)) || '').length / 1024); } catch (e) { return 0; }
@@ -377,6 +380,7 @@
     scheduleSave,
     flush,
     onSaved,
+    onSaveFailed,
     sizeKB,
     normalize,
     readJSON,

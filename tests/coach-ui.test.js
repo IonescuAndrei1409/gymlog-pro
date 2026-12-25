@@ -18,6 +18,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
 const results = []; const consoleErrors = [];
 function assert(c, msg) { if (!c) throw new Error(msg); }
 const J = (v) => JSON.stringify(v);
+/* Setările se deschid din Cont. */
+const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await p.click('#view-account .sect-link'); await p.waitForSelector('#view-settings.is-active'); };
 
 (async () => {
   const server = await serve(ROOT, PORT);
@@ -27,6 +29,7 @@ const J = (v) => JSON.stringify(v);
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block', locale: 'ro-RO', acceptDownloads: true });
     await ctx.route((u) => /(^|\.)(googleapis\.com|gstatic\.com|firebaseapp\.com|google\.com)$/.test(u.hostname), (r) => r.abort());
     await ctx.addInitScript(() => {
+      sessionStorage.setItem('gymlog-pro/started', '1');      // fără animația de pornire
       localStorage.setItem('gymlog-pro/session', JSON.stringify({ mode: 'guest' }));
       window.__wake = { on: 0, off: 0 };
       const mk = () => { window.__wake.on += 1; const t = new EventTarget(); t.release = async () => { window.__wake.off += 1; t.dispatchEvent(new Event('release')); }; return t; };
@@ -181,7 +184,7 @@ const J = (v) => JSON.stringify(v);
         const h = await p.textContent(`#hist-${w.id}`);
         await p.click(`#hist-${w.id} [data-action="history-dup"]`); await p.waitForSelector('.session-bar');
         const dup = await p.$$eval('.ex-card .ss-chip', (a) => a.length);
-        await p.click('.tab[data-tab="settings"]'); await p.click('[data-action="tpl-edit"][data-id="legs"]');
+        await settings(p); await p.click('[data-action="tpl-edit"][data-id="legs"]');
         await p.click('.tpl-ex-row[data-i="0"] [data-action="tpl-ex-link"]'); await p.click('[data-action="tpl-save"]');
         const tpl = await p.evaluate(() => GymStorage.normalize(JSON.parse(JSON.stringify(GymApp.state))).templates.find((t) => t.id === 'legs').items.map((i) => !!i.ss));
         assert(/Superset A1/.test(h) && dup === 2 && tpl[0] && tpl[1] && !tpl[2], J({ dup, tpl, n }));
@@ -280,7 +283,7 @@ const J = (v) => JSON.stringify(v);
       });
       await p.test('D4 Nimic nu depășește lățimea la 320 px (toate paginile + ferestrele noi)', async () => {
         const bad = [];
-        for (const t of ['log', 'history', 'progress', 'body', 'settings']) { await p.click(`.tab[data-tab="${t}"]`); await p.waitForTimeout(120); const o = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); if (o > 0) bad.push(t + ':' + o); }
+        for (const t of ['log', 'history', 'progress', 'body', 'account', 'settings']) { if (t === 'settings') await settings(p); else await p.click(`.tab[data-tab="${t}"]`); await p.waitForTimeout(120); const o = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); if (o > 0) bad.push(t + ':' + o); }
         await p.click('.tab[data-tab="log"]'); await start(p, 'legs');
         const chk = async (n) => { const o = await p.evaluate(() => { const b = document.querySelector('.modal-body'); return b ? b.scrollWidth - b.clientWidth : document.documentElement.scrollWidth - innerWidth; }); if (o > 1) bad.push(n + ':' + o); };
         await chk('sesiune');
@@ -303,7 +306,7 @@ const J = (v) => JSON.stringify(v);
     /* ---------- E. CSV și setări (desktop) ---------- */
     async () => {
       const p = await open(1280, 900);
-      await p.click('.tab[data-tab="settings"]');
+      await settings(p);
       const csv = path.join(SHOTS, '_strong_test.csv');
       fs.writeFileSync(csv, 'Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE\n2026-05-11 18:30,Push,01:02:00,Bench Press (Barbell),1,100,8,,,,,8\n2026-05-11 18:30,Push,01:02:00,"<img src=x onerror=""window.__xss=1"">",1,50,10,,,,,\n2026-05-13 18:30,Pull,00:45:00,Lat Pulldown (Cable),1,60,10,,,,,\n');
       const n0 = await p.evaluate(() => GymApp.state.workouts.length);
@@ -312,7 +315,8 @@ const J = (v) => JSON.stringify(v);
         const dis = await p.$eval('#csv-apply', (b) => b.disabled + '|' + b.textContent);
         await p.click('[data-action="csv-unit"][data-v="lb"]'); await p.selectOption('[data-csv-group]', 'piept'); await p.click('#csv-apply');
         const r = await p.evaluate(() => ({ n: GymApp.state.workouts.length, w: GymApp.state.workouts.find((x) => x.id.startsWith('csv-')), xss: window.__xss || 0, dur: GymApp.state.workouts.find((x) => x.id.startsWith('csv-')).durationMin }));
-        for (const t of ['history', 'progress', 'settings']) { await p.click(`.tab[data-tab="${t}"]`); await p.waitForTimeout(80); }
+        for (const t of ['history', 'progress', 'account']) { await p.click(`.tab[data-tab="${t}"]`); await p.waitForTimeout(80); }
+        await settings(p);
         const xss = await p.evaluate(() => window.__xss || 0);
         assert(/^true\|Alege grupa/.test(dis) && r.n === n0 + 2 && r.w.exercises[0].sets[0].kg === 45.36 && r.w.exercises[0].sets[0].rir === 2 && !xss && r.dur === 62, J(r) + dis);
         return `${n0} → ${r.n} antrenamente; 100 lb → 45,36 kg; RPE 8 → RIR 2`;
@@ -347,11 +351,11 @@ const J = (v) => JSON.stringify(v);
         assert(!s.target && !s.rir && s.volMin === 12 && r.join() === '0,0', J(s) + r); return 'fără țintă și RIR în tabel; 30–20 refuzat';
       });
       await p.test('E5 Săptămână de descărcare: ținta scade 10% și jumătate din serii; se poate opri', async () => {
-        await p.click('.tab[data-tab="settings"]'); await p.click('.switch:has([data-setting="target"])');
+        await settings(p); await p.click('.switch:has([data-setting="target"])');
         await p.click('#coach-card [data-action="deload-start"]'); await p.click('[data-action="modal-confirm"]');
         await p.click('.tab[data-tab="log"]'); await p.waitForSelector('#view-log.is-active .target-line');
         const t = (await p.textContent('#ex-list [data-ex="0"] .target-line')).replace(/\s+/g, ' ').trim();
-        await p.click('.tab[data-tab="settings"]'); await p.click('#coach-card [data-action="deload-stop"]');
+        await settings(p); await p.click('#coach-card [data-action="deload-stop"]');
         await p.click('.tab[data-tab="log"]'); await p.waitForSelector('#view-log.is-active .target-line');
         const t2 = (await p.textContent('#ex-list [data-ex="0"] .target-line')).replace(/\s+/g, ' ').trim();
         assert(/^Descărcare: S1: 110×12\s*\|\s*S2: 120×11 Folosește/.test(t) && /^Ținta de azi/.test(t2), t + ' | ' + t2); return t.slice(0, 60);

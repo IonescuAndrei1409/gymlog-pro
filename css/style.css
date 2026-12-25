@@ -122,16 +122,16 @@
   .tab-pill { position: absolute; left: 0; top: 4px; bottom: 4px; width: var(--tw, 0); border-radius: 10px; background: var(--brand); transform: translate3d(var(--tx, 0), 0, 0); pointer-events: none; }
   .tabs.is-ready .tab-pill { transition: transform 0.28s var(--ease), width 0.28s var(--ease); }
 
-  .save-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
-  .save-status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); box-shadow: 0 0 0 3px rgba(50, 214, 160, 0.18); transition: background 0.2s; }
-  .save-status.is-saving .dot { background: var(--same); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18); }
-  .save-status.is-off .dot { background: var(--down); }
+  /* Apare doar la probleme de salvare / sincronizare */
+  .save-status { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(248, 113, 113, 0.4); background: var(--down-bg); color: var(--down); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  .tab-ava { display: grid; place-items: center; }
+  .tab-ava b { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 2px solid currentColor; font-size: 11px; font-weight: 800; line-height: 1; }
   /* Fereastră medie (tabletă, panou lateral): antetul se strânge, ca butonul de cont să rămână pe ecran */
   @media (min-width: 768px) and (max-width: 1151px) {
     .topbar-inner { gap: 14px; }
     .brand-sub { display: none; }
     .tab { padding: 8px 10px; gap: 6px; }
-    .save-status .txt { display: none !important; }
+    .save-status .txt { display: none; }
   }
   @media (min-width: 768px) and (max-width: 899px) { .tab { padding: 8px 12px; } .tab .ico { display: none; } }
 
@@ -321,8 +321,7 @@
   .hero-stats { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 14px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--text-2); }
   .hero-stats b { display: block; font-size: 18px; font-weight: 700; font-stretch: 110%; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
   .hero-state { display: flex; align-items: center; gap: 7px; margin: 12px 0 0; font-size: 13px; color: var(--text-2); }
-  .hero-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--up); flex-shrink: 0; }
-  .hero-state.is-tired::before { background: var(--same); }
+  .hero-state.is-tired::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--same); flex-shrink: 0; }   /* doar când o grupă e încă obosită */
   .hero .btn-lg { width: 100%; margin-top: 16px; }
   .hero-bar { height: 8px; margin-top: 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
   .hero-bar span { display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--up); transform: scaleX(var(--p)); transform-origin: left; animation: barIn 0.7s var(--ease) both; }
@@ -761,16 +760,27 @@
   .mc-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
   .hist-card.is-flash { animation: flash 1.6s ease; }
 
-  /* =================== Conturi: cipul din antet =================== */
-  .acct-chip {
-    display: inline-flex; align-items: center; gap: 8px; height: 36px; max-width: 210px; padding: 0 12px 0 6px; border-radius: 999px;
-    background: var(--surface); border: 1px solid var(--border-soft); color: var(--text-2); font-size: 13px; font-weight: 600; flex-shrink: 0; transition: 0.15s;
-  }
-  .acct-chip:hover { border-color: var(--border); color: var(--text); }
-  .acct-chip > .ico { margin-left: 4px; }
-  .acct-avatar { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; font-size: 12.5px; font-weight: 800; color: var(--brand-ink); background: linear-gradient(135deg, var(--brand), var(--brand-2)); }
-  .acct-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  @media (max-width: 1279px) { .acct-chip { padding: 0 5px; } .acct-chip .acct-name { display: none; } .acct-chip > .ico { margin: 0 4px; } }
+  /* =================== Pagina Cont =================== */
+  .acct-grid { display: grid; gap: 22px; align-items: start; }
+  .acct-grid .menu { margin-top: 10px; }
+  @media (min-width: 900px) { .acct-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 28px; } .acct-grid .sect-head { margin-top: 0; } }
+  .acct-head { display: flex; align-items: center; gap: 14px; }
+  .acct-avatar { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; font-size: 24px; font-weight: 800; color: var(--brand-ink); background: var(--brand); }
+  .acct-who { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; overflow-wrap: anywhere; }
+  .acct-mail { overflow-wrap: anywhere; }
+  .acct-note { margin: 14px 0 0; font-size: 14px; line-height: 1.5; color: var(--text-2); }
+  .card.menu { padding: 4px 0; }
+  .menu-row { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 62px; padding: 9px 16px; border: 0; background: transparent; color: var(--text); text-align: left; transition: background 0.15s; }
+  .menu-row + .menu-row { border-top: 1px solid var(--border-soft); }
+  .menu-row:hover, .menu-row:active { background: var(--surface-2); }
+  .menu-row > .ico { color: var(--faint); }
+  .menu-ico { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0; background: var(--brand-soft); color: var(--brand-text); }
+  .menu-txt { flex: 1; min-width: 0; }
+  .menu-txt b { display: block; font-size: 15px; font-weight: 600; }
+  .menu-txt small { display: block; margin-top: 1px; font-size: 13px; color: var(--muted); }
+  .back-link { margin-bottom: 10px; }
+  .settings-grid.is-one { max-width: 640px; }
+  .settings-all { margin: 16px 0 0 -10px; }
 
   /* =================== Conturi: ecranul de bun venit / logare =================== */
   body.auth-open { overflow: hidden; }
@@ -997,14 +1007,18 @@
     .draft-head { gap: 10px; }
     .draft-head .chip { height: 26px; padding: 0 9px; font-size: 12px; }
     .brand-sub { display: none; }
-    .save-status { margin-left: auto; }
+    /* titlul în mijloc; avertizarea, dacă apare, în dreapta */
+    .topbar-inner { justify-content: center; }
+    .save-status { position: absolute; right: 12px; padding: 0 9px; }
+    .save-status .txt { display: none; }
     .tabs {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; margin: 0; gap: 0; border-radius: 0; padding: 0 6px env(safe-area-inset-bottom);
       background: var(--bg-2); border: 0; border-top: 1px solid var(--border-soft); height: calc(var(--nav-h) + env(safe-area-inset-bottom));
     }
     .tab { flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 2px; padding: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
     .tab .ico { box-sizing: content-box; width: 22px; height: 22px; padding: 4px 0; transition: transform 0.2s var(--ease); }
-    .tab:active .ico { transform: scale(0.88); }
+    .tab-ava b { margin: 4px 0; }
+    .tab:active .ico, .tab:active .tab-ava b { transform: scale(0.88); }
     .tab.is-active { color: var(--brand-text); }
     .tab-pill { top: 7px; bottom: auto; height: 30px; border-radius: 0; background: none; }
     .tab-pill::before { content: ''; position: absolute; inset: 0; margin-inline: auto; width: 58px; border-radius: 999px; background: rgba(139, 124, 255, 0.2); }
@@ -1021,9 +1035,6 @@
     .muscle-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
     .body-map { max-height: 250px; }
     .ms-row { grid-template-columns: 96px minmax(0, 1fr) 116px; gap: 8px; }
-    .acct-chip { padding: 0 5px; height: 34px; }
-    .acct-chip .acct-name { display: none; }
-    .acct-chip > .ico { margin: 0 4px; }
     .ex-tools .gym-select { margin-right: auto; min-width: 0; }
     .ex-tools .rest-select { min-width: 0; padding-right: 28px; }
     .ref-fill { margin-left: 0; }
@@ -1070,6 +1081,68 @@
 @keyframes pop { 0% { transform: scale(0.85); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
 @keyframes flash { 0%, 100% { box-shadow: var(--shadow); border-color: var(--border-soft); } 20%, 60% { box-shadow: 0 0 0 3px rgba(139, 124, 255, 0.55); border-color: var(--brand); } }
 @keyframes glow { 0%, 100% { box-shadow: 0 24px 50px -16px rgba(0, 0, 0, 0.85), 0 0 0 0 rgba(50, 214, 160, 0.45); } 50% { box-shadow: 0 24px 50px -16px rgba(0, 0, 0, 0.85), 0 0 0 8px rgba(50, 214, 160, 0); } }
+
+/* splash:start =================== ANIMAȚIA DE PORNIRE ===================
+ * Un braț ridică de două ori gantera; gantera e chiar semnul din logo și aterizează în pătratul violet.
+ * Totul se mișcă doar prin transform + opacity. Durata unei bucle: --sp. La „mișcare redusă” apare direct logo-ul. */
+.splash {
+  --sp: 1.65s;
+  position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding-bottom: 6vh; overflow: hidden; color: var(--text); cursor: pointer; -webkit-user-select: none; user-select: none;
+  animation: spSafety 0.4s linear 9s forwards;      /* dacă scriptul nu pornește, ecranul nu rămâne blocat */
+}
+.sp-bg { position: absolute; inset: 0; background: var(--bg); }
+.splash.is-leaving { pointer-events: none; animation: none; }
+.sp-stage { position: relative; width: 280px; height: 240px; }
+.sp-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.sp-pump svg { width: 100%; height: 100%; overflow: visible; }
+.sp-arm { -webkit-mask-image: linear-gradient(90deg, transparent 1%, #000 30%); mask-image: linear-gradient(90deg, transparent 1%, #000 30%); }
+.sp-body, .sp-hand { animation: spArm var(--sp) linear both; }
+.sp-pump { transform-origin: 41% 66%; animation: spPump var(--sp) linear both; will-change: transform; }
+.sp-spark { opacity: 0; transform-origin: 38% 50%; animation: spSpark var(--sp) linear both; }
+.sp-lift { transform-origin: 60% 77.5%; animation: spLift var(--sp) linear both; will-change: transform; }
+/* gantera: 150 px = 24 unități din semnul logo-ului, cu centrul în pumn */
+.sp-bell { position: absolute; left: 92px; top: -13px; width: 150px; height: 150px; animation: spBell var(--sp) linear both; will-change: transform; }
+.sp-bell svg, .sp-tile svg { display: block; width: 100%; height: 100%; }
+.sp-tile {
+  position: absolute; left: 92px; top: 66px; width: 96px; height: 96px; padding: 15px; border-radius: 30px;
+  background: var(--brand); color: var(--brand-ink); opacity: 0; animation: spTile var(--sp) linear both; will-change: transform;
+}
+.sp-tile svg { animation: spInk var(--sp) linear both; }
+.sp-word { position: relative; margin-top: -46px; font-size: 34px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; font-stretch: var(--wide); white-space: nowrap; animation: spWord var(--sp) linear both; }
+.sp-word b { color: var(--brand-text); font-weight: 800; }
+.sp-say { position: relative; min-height: 26px; margin-top: 10px; padding-inline: 20px; font-size: 17px; color: var(--text-2); text-align: center; overflow-wrap: anywhere; opacity: 0; transform: translateY(6px); transition: opacity 0.25s ease, transform 0.25s var(--ease); }
+.sp-say.is-on { opacity: 1; transform: none; }
+@media (max-width: 379px) { .sp-stage { transform: scale(0.9); } }
+@media (min-width: 768px) { .sp-stage { transform: scale(1.2); } .sp-word { margin-top: -26px; font-size: 40px; } }
+.sp-fly { position: absolute; padding: 0; background: var(--brand); color: var(--brand-ink); display: grid; place-items: center; transform-origin: 0 0; will-change: transform; }
+.sp-fly svg { width: 68.75%; height: 68.75%; }
+.splash.is-leaving .sp-word { transform-origin: 0 50%; }
+body.splash-fly .topbar .brand, body.splash-fly .auth-brand { opacity: 0; }
+
+@keyframes spSafety { to { opacity: 0; visibility: hidden; } }
+@keyframes spArm { 0% { opacity: 0; } 6%, 70% { opacity: 1; } 78%, 100% { opacity: 0; } }
+@keyframes spLift {
+  0%, 5% { transform: rotate(80deg); animation-timing-function: cubic-bezier(0.35, 0, 0.2, 1); }
+  25%, 29% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.45, 0, 0.5, 1); }
+  45% { transform: rotate(68deg); animation-timing-function: cubic-bezier(0.35, 0, 0.2, 1); }
+  65%, 100% { transform: rotate(0deg); }
+}
+@keyframes spPump {
+  0% { transform: scale(0.96, 0.5); opacity: 0; } 5% { transform: scale(0.96, 0.5); opacity: 1; animation-timing-function: cubic-bezier(0.35, 0, 0.2, 1); }
+  25%, 29% { transform: scale(1, 1); animation-timing-function: cubic-bezier(0.45, 0, 0.5, 1); }
+  45% { transform: scale(0.96, 0.58); animation-timing-function: cubic-bezier(0.35, 0, 0.2, 1); }
+  65% { transform: scale(1.05, 1.2); } 70%, 100% { transform: scale(1.03, 1.12); opacity: 1; }
+}
+@keyframes spSpark { 0%, 58% { opacity: 0; transform: scale(0.75); } 65% { opacity: 1; transform: scale(1); } 74%, 100% { opacity: 0; transform: scale(1.16); } }
+@keyframes spBell {
+  0% { opacity: 0; transform: none; } 6% { opacity: 1; } 70% { transform: none; animation-timing-function: cubic-bezier(0.5, 0, 0.2, 1); }
+  84% { opacity: 1; transform: translate(-27px, 52px) scale(0.44); } 90%, 100% { opacity: 0; transform: translate(-27px, 52px) scale(0.44); }
+}
+@keyframes spTile { 0%, 73% { opacity: 0; transform: scale(0.4); animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1); } 85% { opacity: 1; transform: scale(1.08); } 91%, 100% { opacity: 1; transform: none; } }
+@keyframes spInk { 0%, 83% { opacity: 0; } 89%, 100% { opacity: 1; } }
+@keyframes spWord { 0%, 83% { opacity: 0; transform: translateY(14px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); } 100% { opacity: 1; transform: none; } }
+/* splash:end */
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

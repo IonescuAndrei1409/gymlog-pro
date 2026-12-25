@@ -45,6 +45,8 @@ async function waitEmulators() {
   throw new Error('Emulatoarele nu au pornit.');
 }
 
+/* Setările se deschid din Cont. */
+const settings = async (p) => { await p.click('.tab[data-tab="account"]'); await p.click('#view-account .sect-link'); await p.waitForSelector('#view-settings.is-active'); };
 async function newContext(browser, viewport) {
   const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', locale: 'ro-RO' });
   await ctx.route('**/js/firebase-config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: `window.GYMLOG_FIREBASE_CONFIG = { apiKey: "demo-key", authDomain: "${PROJECT}.firebaseapp.com", projectId: "${PROJECT}", appId: "1:1:web:1" };` }));
@@ -55,6 +57,7 @@ async function newContext(browser, viewport) {
   await ctx.route((u) => /(^|\.)(googleapis\.com|firebaseapp\.com|google\.com)$/.test(u.hostname), (r) => r.abort());
   await ctx.addInitScript(() => {
     window.GYMLOG_EMULATOR = { auth: '127.0.0.1:9099', firestore: '127.0.0.1:8085' };
+    if (!window.name.includes('pornire')) try { sessionStorage.setItem('gymlog-pro/started', '1'); } catch (e) { /* about:blank */ }      // animația de pornire: doar în A10
     // banda „Running in emulator mode” a Firebase acoperă bara de jos pe telefon (doar în teste)
     document.addEventListener('DOMContentLoaded', () => { const st = document.createElement('style'); st.textContent = '.firebase-emulator-warning{display:none!important}'; document.head.appendChild(st); });
   });
@@ -91,10 +94,10 @@ const viewsChars = (page) => page.evaluate(() => [...document.querySelectorAll('
     const viewsDuring = await viewsChars(page);
     await page.screenshot({ path: path.join(SHOTS, 'salut.png') });
     await page.waitForFunction(() => window.GymApp && GymApp.unlocked && !document.querySelector('.auth-screen'), null, { timeout: 5000 });
-    const r = await page.evaluate(() => ({ hash: location.hash, chip: document.querySelector('#acct-chip .acct-name').textContent.trim(), sess: GymApp.session.username }));
+    const r = await page.evaluate(() => ({ hash: location.hash, chip: document.querySelector('#acct-tab').title.replace('Conectat ca ', ''), sess: GymApp.session.username }));
     assert(greet.includes('Salut, ' + U1 + '!') && /Gata pentru antrenamentul de azi/.test(greet), greet);
     assert(r.hash.startsWith('#antrenament') && r.chip === '@' + U1, JSON.stringify(r));
-    return `verificare live: „${hint.trim()}”; salut: „${greet.slice(0, 70)}”; apoi ${r.hash}, antet: ${r.chip}`;
+    return `verificare live: „${hint.trim()}”; salut: „${greet.slice(0, 70)}”; apoi ${r.hash}, Cont: ${r.chip}`;
   });
 
   await test('A2 Antrenamentul salvat ajunge în cont (Firestore) cu regulile noi', async () => {
@@ -120,7 +123,7 @@ const viewsChars = (page) => page.evaluate(() => [...document.querySelectorAll('
 
   await test('A3 Ieșire din cont: ecranul de logare, nimic randat dedesubt, copia locală ștearsă', async () => {
     const uid = await page.evaluate(() => GymApp.session.uid);
-    await page.click('.tab[data-tab="settings"]');
+    await page.click('.tab[data-tab="account"]');
     await page.click('[data-action="auth-logout"]');
     await page.click('[data-action="modal-confirm"]');
     await page.waitForSelector('#auth-email');
@@ -204,15 +207,15 @@ const viewsChars = (page) => page.evaluate(() => [...document.querySelectorAll('
     return `„${title}”; nume ocupat → „${err}”; apoi „${greet}”`;
   });
 
-  await test('A8 Schimbarea username-ului din Setări eliberează numele vechi', async () => {
-    await page.click('.tab[data-tab="settings"]');
+  await test('A8 Schimbarea username-ului din Cont eliberează numele vechi', async () => {
+    await page.click('.tab[data-tab="account"]');
     await page.click('[data-action="username-change"]');
     await page.fill('#auth-username', U1b);
     await page.click('[data-action="username-save"]');
-    await page.waitForFunction((n) => document.querySelector('#acct-chip .acct-name').textContent.trim() === '@' + n, U1b, { timeout: 10000 });
+    await page.waitForFunction((n) => document.querySelector('#acct-tab').title === 'Conectat ca @' + n, U1b, { timeout: 10000 });
     const r = await page.evaluate(async (old) => (await firebase.firestore().collection('usernames').doc(old).get()).exists, U1);
     assert(!r, 'numele vechi e încă rezervat');
-    return `antet: @${U1b}; @${U1} e din nou liber`;
+    return `Cont: @${U1b}; @${U1} e din nou liber`;
   });
 
   await test('A9 Redeschidere cu sesiune validă: verificare, apoi aplicația (salutul doar o dată pe zi)', async () => {
@@ -223,10 +226,21 @@ const viewsChars = (page) => page.evaluate(() => [...document.querySelectorAll('
     return `${sawCheck ? 'ecran „Se verifică sesiunea…”' : 'verificare instantanee'}, apoi aplicația; salut repetat: ${greeted ? 'da' : 'nu'}`;
   });
 
+  await test('A9c Pornire cu cont: salutul zilei apare în animația de pornire, apoi Antrenament', async () => {
+    await page.evaluate(() => { sessionStorage.clear(); window.name = 'pornire'; Object.keys(localStorage).filter((k) => k.startsWith('gymlog-pro/greeted/')).forEach((k) => localStorage.removeItem(k)); });
+    await page.reload(); await page.waitForSelector('#splash');
+    await page.waitForSelector('.sp-say.is-on', { timeout: 9000 });
+    const r = await page.evaluate(() => ({ say: document.querySelector('.sp-say').textContent, old: !!document.querySelector('.greet-title') })); await page.screenshot({ path: path.join(SHOTS, 'pornire_cont.png') });
+    await page.waitForFunction(() => !document.querySelector('#splash') && GymApp.unlocked); await page.click('.tab[data-tab="account"]'); await page.waitForTimeout(400); await page.screenshot({ path: path.join(SHOTS, 'cont.png') });
+    const who = await page.textContent('.acct-who'); const ini = await page.textContent('#tab-ava'); await page.evaluate(() => { window.name = ''; });
+    assert(r.say === `Salut, ${U1b}!` && !r.old && who === '@' + U1b && ini === U1b.charAt(0).toUpperCase(), JSON.stringify({ r, who, ini }));
+    return `„${r.say}”; în Cont: ${who}`;
+  });
+
   await test('A9b Datele tehnicilor noi (RIR, superset, trepte, obiective, CSV) trec de reguli și ajung pe alt dispozitiv', async () => {
     const csv = path.join(SHOTS, '_cont.csv');
     fs.writeFileSync(csv, 'Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE\n2026-05-11 18:30,Push,01:02:00,Bench Press (Barbell),1,100,8,,,,,8\n2026-05-11 18:30,Push,01:02:00,Exercitiul meu secret,1,50,10,,,,,\n');
-    await page.click('.tab[data-tab="settings"]');
+    await settings(page);
     await page.setInputFiles('#csv-file', csv);
     await page.selectOption('[data-csv-group]', 'piept');
     await page.click('#csv-apply');
