@@ -12,7 +12,7 @@
  * La o versiune nouă a aplicației, crește VERSION: aplicația o preia și se reîncarcă singură
  * (vezi PWA.watchUpdates din js/app.js). tests/update.test.js verifică asta.
  * ===================================================================== */
-const VERSION = 'gymlog-v14';
+const VERSION = 'gymlog-v15';
 const FONTS = 'gymlog-fonts-2';
 /* Același link ca în index.html. */
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap';

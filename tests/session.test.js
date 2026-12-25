@@ -158,6 +158,11 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
         const closed = !(await restOpen(p)); await tick(p, 0, 1); await p.clock.runFor(2000); const still = !(await restOpen(p)); const t = await total(p); const s = await p.evaluate(() => GymApp.state.settings.restAuto);
         assert(closed && still && s === false && /^0:0\d$/.test(t), J([closed, still, s, t])); return `fără pauză după a doua bifă; durata ${t}`;
       });
+      await p.test('P7 Mai multe kilograme cu mai puține repetări (și invers): eticheta le arată pe amândouă', async () => {
+        const out = []; for (const [i, kg, reps] of [[0, '122,5', '10'], [1, '130', '15'], [2, '140', '9']]) { await p.fill(F(0, i, 'kg'), kg); await p.fill(F(0, i, 'reps'), reps); await p.clock.runFor(200); out.push(await p.$eval(`#ex-list [data-ex="0"] [data-set="${i}"] .delta`, (e) => e.innerText.replace(/\s+/g, ' ').trim())); }
+        await p.evaluate(() => document.activeElement.blur()); await p.clock.runFor(300);      // cât scrii, butoanele de jos sunt ascunse
+        assert(J(out) === J(['+2,5 kg −2 rep', '−5 kg +4 rep', '▼ −30 kg']), J(out)); return out.join(' | ');
+      });
       await p.test('P2 Pauza se poate porni și de mână: timp, +15 s, oprire, de la capăt, închidere', async () => {
         await p.click('.fab-rest'); const a = await restOpen(p); await p.clock.runFor(5000);
         const left = () => p.$eval('#rt-time', (e) => e.textContent); const t1 = await left(); await p.click('[data-action="timer-add"]'); await p.clock.runFor(250); const t2 = await left();
@@ -175,7 +180,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     async () => {
       const p = await open(1280);
       await p.test('P4 Calculator: pauza stă jos, pe toată lățimea, și nu acoperă nicio serie la derulare', async () => {
-        await start(p, 'legs'); await tick(p, 0, 0); await p.clock.runFor(1000); await new Promise((r) => setTimeout(r, 500));      // tranziția de intrare
+        await start(p, 'legs'); await tick(p, 0, 0); await p.clock.runFor(1000);
+        for (let i = 0; i < 60 && !(await p.evaluate(() => Math.abs(innerHeight - document.getElementById('rest-timer').getBoundingClientRect().bottom) < 1)); i++) await new Promise((r) => setTimeout(r, 100));      // bara urcă pe timpul real
         const r = await p.evaluate(async () => {
           document.documentElement.style.scrollBehavior = 'auto'; let bad = 0; let n = 0; const bar = document.getElementById('rest-timer').getBoundingClientRect();
           for (const e of document.querySelectorAll('#ex-list .set-cell')) { window.scrollTo(0, e.getBoundingClientRect().top + scrollY - 300); const b = e.getBoundingClientRect(); n++; if (b.bottom > bar.top) bad++; }

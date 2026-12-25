@@ -538,6 +538,11 @@
   .delta.up { color: var(--up); background: var(--up-bg); }
   .delta.down { color: var(--down); background: var(--down-bg); }
   .delta.same { color: var(--same); background: var(--same-bg); }
+  /* kilograme în plus cu repetări în minus (sau invers): două rânduri scurte, ca să încapă lângă bifă */
+  .delta.mixed { flex-direction: column; align-items: flex-end; gap: 0; padding: 2px 8px; border-radius: 9px; line-height: 14px; background: var(--surface-3); }
+  .delta.mixed b { font-weight: 800; }
+  .delta.mixed .is-plus { color: var(--up); }
+  .delta.mixed .is-minus { color: var(--down); }
   .delta.pr { color: #1f1300; background: var(--gold); animation: pop 0.3s ease; }
 
   .add-set {

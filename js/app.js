@@ -25,7 +25,7 @@
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
-  const APP_VERSION = '2.5.1';
+  const APP_VERSION = '2.5.2';
   const BASE_TITLE = document.title;
   let state = null;
   let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
@@ -964,6 +964,11 @@
     const t = c.status !== 'up' && isNum(key) ? getTarget(wex) : null;
     const goal = t && t.mode === 'progress' ? t.sets[key] : null;
     if (goal && goal.change === 'kg' && cur.kg >= (goal.kg || 0) && cur.reps >= goal.reps) return `<span class="delta up" title="Ținta de azi: ${U.pair(goal.kg || 0, goal.reps)}">✓ Ținta</span>`;
+    // Mai multe kilograme cu mai puține repetări (sau invers): arată ambele, ca în „Față de data trecută”.
+    if (c.dKg * c.dReps < 0) {
+      const part = (v, unit) => `<b class="${v > 0 ? 'is-plus' : 'is-minus'}">${v > 0 ? '+' : '−'}${num(Math.abs(v))} ${unit}</b>`;
+      return `<span class="delta mixed" title="Față de data trecută: ${U.pair(rset.kg || 0, rset.reps)}">${part(c.dKg, 'kg')}${part(c.dReps, 'rep')}</span>`;
+    }
     let txt;
     if (c.status === 'up') txt = '▲ ' + (c.dKg > 0 ? '+' + num(c.dKg) + ' kg' : '+' + c.dReps + ' rep');
     else if (c.status === 'down') txt = '▼ ' + (c.dKg < 0 ? '−' + num(-c.dKg) + ' kg' : '−' + -c.dReps + ' rep');
