@@ -25,7 +25,7 @@
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
-  const APP_VERSION = '2.3.1';
+  const APP_VERSION = '2.3.2';
   const BASE_TITLE = document.title;
   let state = null;
   let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
@@ -201,7 +201,7 @@
         logRoute = 'session';
         history.replaceState(null, '', '#antrenament/sesiune');
       } else logRoute = 'picker';
-    }
+    } else if (!tab) logRoute = 'picker';     // adresă fără secțiune (pornirea de pe iconiță) = lista de antrenamente
     lastRoute = { tab: tab || 'log', sub: logRoute === 'session' && (tab || 'log') === 'log' ? 'sesiune' : '' };
     if (unlocked) setTab(tab || 'log');
   }

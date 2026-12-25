@@ -39,7 +39,7 @@ async function newPage(browser, viewport, init, { splash, touch } = {}) {
     r.fulfill({ path: path.join(ROOT, 'js/vendor', f), contentType: 'text/javascript' });
   });
   await ctx.route((u) => /(^|\.)(googleapis\.com|firebaseapp\.com|google\.com)$/.test(u.hostname), (r) => r.abort());
-  if (!splash) await ctx.addInitScript(() => { sessionStorage.setItem('gymlog-pro/started', '1'); });   // animația de pornire are testele ei (8.x)
+  if (!splash) await ctx.addInitScript(() => { try { sessionStorage.setItem('gymlog-pro/started', '1'); } catch (e) { /* about:blank */ } });   // animația de pornire are testele ei (8.x)
   if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
@@ -699,6 +699,17 @@ async function fitReport(page) {
         await p7.$eval('[data-action="discard"]', (b) => b.click()); await p7.click('[data-action="modal-confirm"]'); await p7.waitForFunction(() => !GymApp.state.draft);
       }
       assert(!lost.length, 'pierdute: ' + lost.join('; ')); return '5 poziții, nicio atingere pierdută; butonul reapare după';
+    });
+    await test('9.3 Pornire de pe iconiță: „← Antrenamente” și butonul Înapoi al telefonului ies din antrenament din prima', async () => {
+      const start = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8')).start_url; const r = {};
+      for (const how of ['buton', 'telefon']) {
+        await p7.goto('about:blank'); await p7.goto(new (require('url').URL)(start, URL).href); await p7.waitForSelector('#view-log.is-active .tpl-card'); const fresh = await p7.evaluate(() => location.hash);
+        await p7.click('#view-log .tpl-card[data-id="chest"]'); await p7.waitForSelector('.session-bar');
+        if (how === 'buton') await p7.click('[data-action="session-back"]'); else await p7.goBack();
+        await p7.waitForTimeout(400); r[how] = await p7.evaluate(() => (document.querySelector('.session-bar') ? 'sesiune' : 'lista')) + (fresh ? ' ' + fresh : '');
+      }
+      const draft = await p7.evaluate(() => !!GymApp.state.draft);
+      assert(r.buton === 'lista' && r.telefon === 'lista' && draft, JSON.stringify({ ...r, draft })); return 'ambele duc la listă; antrenamentul început rămâne';
     });
     await p7.context().close();
   }
