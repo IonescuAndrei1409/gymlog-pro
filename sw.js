@@ -9,9 +9,10 @@
  *   • fișierele proprii: răspuns imediat din cache + actualizare în fundal
  *   • fontul Inter (Google Fonts): păstrat în cache după prima încărcare
  *
- * La o versiune nouă a aplicației, crește VERSION ca telefoanele să o preia.
+ * La o versiune nouă a aplicației, crește VERSION: aplicația o preia și se reîncarcă singură
+ * (vezi PWA.watchUpdates din js/app.js). tests/update.test.js verifică asta.
  * ===================================================================== */
-const VERSION = 'gymlog-v6';
+const VERSION = 'gymlog-v7';
 const FONTS = 'gymlog-fonts';
 
 const APP_SHELL = [
@@ -50,7 +51,9 @@ const CDN_TO_LOCAL = {
 };
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' → direct de pe server; altfel browserul ar putea pune fișiere vechi în versiunea nouă
+  const fresh = APP_SHELL.map((url) => new Request(url, { cache: 'reload' }));
+  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(fresh)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {

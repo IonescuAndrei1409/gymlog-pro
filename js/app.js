@@ -25,7 +25,7 @@
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
-  const APP_VERSION = '2.1.1';
+  const APP_VERSION = '2.1.2';
   const BASE_TITLE = document.title;
   let state = null;
   let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
@@ -2306,6 +2306,8 @@
    * 7. APLICAȚIE PE TELEFON (PWA) — instalare + funcționare fără internet
    * Service worker-ul (sw.js) merge doar de pe https sau localhost, nu din file://.
    * ===================================================================== */
+  const UPDATE_KEY = 'gymlog-pro/update';
+  function readUpdateMark() { try { return JSON.parse(sessionStorage.getItem(UPDATE_KEY)); } catch (e) { return null; } }
   const PWA = {
     prompt: null,
     offlineReady: false,
@@ -2314,14 +2316,10 @@
     installed: (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true,
     init() {
       if (this.fromFile || !('serviceWorker' in navigator) || !window.isSecureContext) return;
-      navigator.serviceWorker.register('sw.js').catch((e) => console.warn('[GymLog] Service worker neînregistrat:', e));
-      // Versiune nouă a aplicației preluată de service worker → propunem reîncărcarea.
-      const hadController = !!navigator.serviceWorker.controller;
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!hadController || this.updateShown) return;
-        this.updateShown = true;
-        toast('Există o versiune nouă a aplicației. <button type="button" class="link-btn" data-action="reload-app">Reîncarcă</button>', 'info', 12000);
-      });
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+        .then((reg) => { this.reg = reg; this.lastCheck = Date.now(); })
+        .catch((e) => console.warn('[GymLog] Service worker neînregistrat:', e));
+      this.watchUpdates();
       navigator.serviceWorker.ready.then(() => { this.offlineReady = true; this.refresh(); });
       // Chrome / Edge: păstrăm evenimentul ca să afișăm butonul "Instalează aplicația".
       window.addEventListener('beforeinstallprompt', (e) => { this.prompt = e; this.refresh(); });
@@ -2333,6 +2331,70 @@
       });
       // Cere browserului să nu șteargă datele (localStorage) când are nevoie de spațiu.
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    },
+    /* ---- Actualizare automată ----
+     * Verificăm la deschidere, la revenirea în aplicație, când revine internetul și la 15 minute.
+     * Când service worker-ul a preluat versiunea nouă, pagina se reîncarcă singură, dar numai
+     * într-un moment în care nu se pierde nimic (canReload). Altfel mai încercăm la 2 secunde. */
+    reg: null, lastCheck: 0, lastTouch: 0, typed: false, waitTimer: null, waitSince: 0,
+    watchUpdates() {
+      let controlled = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!controlled) { controlled = true; return; }        // prima instalare, nu o actualizare
+        this.updateReady();
+      });
+      ['pointerdown', 'keydown', 'wheel', 'touchmove'].forEach((t) => window.addEventListener(t, () => { this.lastTouch = Date.now(); }, { passive: true, capture: true }));
+      // Tabelul de antrenament se salvează la fiecare tastă; celelalte formulare abia la „Salvează”.
+      document.addEventListener('input', (e) => { if (!e.target.closest('#ex-list, [data-draft]')) this.typed = true; });
+      window.addEventListener('hashchange', () => { this.typed = false; });
+      document.addEventListener('visibilitychange', () => { if (document.hidden) this.tryUpdate(); else this.check(); });
+      window.addEventListener('online', () => this.check());
+      setInterval(() => { if (!document.hidden) this.check(); }, 15 * 60000);
+    },
+    check() {
+      if (!this.reg || this.waitTimer || navigator.onLine === false || Date.now() - this.lastCheck < 60000) return;
+      this.lastCheck = Date.now();
+      this.reg.update().catch(() => { /* fără internet: încercăm data viitoare */ });
+    },
+    updateReady() {
+      if (this.waitTimer) return;
+      this.waitSince = Date.now();
+      this.waitTimer = setInterval(() => this.tryUpdate(), 2000);
+      this.tryUpdate();
+    },
+    canReload() {
+      if (!S.isAvailable() || this.typed || lastImport || lastSaved) return false;
+      if ($('#modal-backdrop') || Hold.phase === 'run' || (Timer.el && Timer.isOpen())) return false;
+      if ($('button[data-label]:disabled')) return false;       // logare în curs (ex: fereastra Google)
+      if (document.hidden) return true;
+      const a = document.activeElement;
+      if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
+      return Date.now() - this.lastTouch > 5000;
+    },
+    tryUpdate() {
+      if (!this.waitTimer) return;
+      const last = readUpdateMark();
+      const looping = last && Date.now() - last.at < 30000;      // nu reîncărcăm de două ori la rând
+      if (!looping && this.canReload()) { this.applyUpdate(); return; }
+      if (!this.toastShown && !document.hidden && Date.now() - this.waitSince > 8000) {
+        this.toastShown = true;
+        toast('Versiunea nouă e gata și se aplică singură când termini. <button type="button" class="link-btn" data-action="reload-app">Aplic-o acum</button>', 'info', 9000);
+      }
+    },
+    applyUpdate() {
+      clearInterval(this.waitTimer); this.waitTimer = null;
+      S.flush();
+      try { sessionStorage.setItem(UPDATE_KEY, JSON.stringify({ from: APP_VERSION, hash: location.hash, y: Math.round(window.scrollY), at: Date.now() })); } catch (e) { /* fără sessionStorage: doar nu refacem poziția */ }
+      location.reload();
+    },
+    /* După reîncărcare: aceeași poziție în pagină și un mesaj scurt cu versiunea. */
+    afterUpdate() {
+      const m = readUpdateMark();
+      if (!m || m.shown) return;
+      try { sessionStorage.setItem(UPDATE_KEY, JSON.stringify({ at: m.at, shown: true })); } catch (e) { return; }
+      if (Date.now() - m.at > 60000) return;
+      if (m.y > 0 && m.hash === location.hash) requestAnimationFrame(() => window.scrollTo(0, m.y));
+      if (m.from !== APP_VERSION) toast('Aplicația s-a actualizat la versiunea ' + APP_VERSION + '.', 'success', 4500);
     },
     refresh() { const c = $('#pwa-card'); if (c) c.outerHTML = pwaCardHTML(); },
     async install() {
@@ -2362,6 +2424,7 @@
       if (PWA.installed) rows.push(ok('Instalată — rulează ca aplicație, pe tot ecranul'));
       if (PWA.offlineReady) rows.push(ok('Funcționează <b>fără internet</b> (fișierele sunt salvate pe dispozitiv)'));
       else rows.push(`<div class="flex items-center gap-2 text-sm muted">${icon('wifiOff', 16)}<span>Se pregătește modul offline…</span></div>`);
+      if (PWA.offlineReady) rows.push(ok(`Se <b>actualizează singură</b> când ai internet (acum: v${APP_VERSION})`));
       let how = '';
       if (!PWA.installed) {
         if (PWA.prompt) how = `<button type="button" class="btn btn-primary mt-3" data-action="pwa-install">${icon('download', 16)} Instalează aplicația</button>`;
@@ -2979,7 +3042,7 @@
       state.settings.sound = prev;
     },
     'pwa-install': () => PWA.install(),
-    'reload-app': () => { S.flush(); location.reload(); },
+    'reload-app': () => PWA.applyUpdate(),
 
     /* --- conturi --- */
     'auth-open': () => openWelcome({ closable: true }),
@@ -3134,6 +3197,7 @@
     renderAcctChip();
     setSaveStatus(S.isAvailable() ? 'saved' : 'off');
     onRoute();
+    PWA.afterUpdate();
   }
   function setInert(on) {
     ['.topbar', '#main', '#rest-timer', '#fab-root'].forEach((sel) => { const el = $(sel); if (el) el.inert = on; });

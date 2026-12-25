@@ -63,7 +63,7 @@ Aplicația e o **PWA**. O deschizi o singură dată de pe link-ul `https` și o 
 **De știut:**
 - Ca invitat, ce notezi pe telefon rămâne **doar pe telefon**. Cu cont, datele se sincronizează și între dispozitive.
 - Pe iPhone, aplicația instalată are datele ei, separate de Safari. Instaleaz-o întâi, apoi notează în ea (sau intră în cont).
-- După o actualizare publicată, telefonul preia versiunea nouă la următoarea deschidere cu internet. Versiunea cache-ului e `VERSION` din `sw.js`.
+- După o actualizare publicată, aplicația **se actualizează singură**: verifică la deschidere, la revenirea în ea și la 15 minute, apoi se reîncarcă doar când nu scrii, nu merge cronometrul și nu e deschisă o fereastră. La fiecare versiune publicată trebuie crescute `VERSION` din `sw.js` și `APP_VERSION` din `js/app.js`.
 - Deschiderea directă a fișierului `index.html` din memoria telefonului nu merge: browserele de pe telefon blochează fișierele `css/` și `js/` de lângă el.
 
 ---
@@ -125,6 +125,7 @@ Testele automate sunt în `tests/` și rulează pe un server local, cu date de t
 | `tests/ui.test.js` | logarea fără „flash”, sesiune falsă, zecimale și drop-set la 320 / 360 / 390 px, starea exercițiilor, butonul plutitor, navigarea pe telefon, recuperarea antrenamentului, salvarea, exercițiile proprii, graficul pe grupe, migrarea datelor vechi, import cu XSS | invitat, fără Firebase |
 | `tests/coach.test.js` | calculele din `coach.js`: ținte, stagnare, volum, refacere, discuri, CSV | Node, fără browser |
 | `tests/coach-ui.test.js` | tehnicile de antrenament în interfață, la 320 / 360 / 390 px și pe desktop | invitat, fără Firebase |
+| `tests/update.test.js` | actualizarea automată: se aplică singură, așteaptă dacă scrii, păstrează antrenamentul; versiunea e crescută față de ce e publicat | invitat, fără Firebase |
 | `tests/rules.test.js` | 39 de cazuri pentru `firestore.rules`: izolarea conturilor, validarea datelor, username unic | Firebase Emulator Suite |
 | `tests/account.test.js` | cont nou cu username, salutul, sincronizarea, ieșirea din cont, username ocupat, cont fără username, sesiune revocată | Firebase Emulator Suite |
 
