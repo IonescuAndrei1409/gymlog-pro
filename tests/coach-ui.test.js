@@ -65,11 +65,31 @@ const J = (v) => JSON.stringify(v);
     /* ---------- A. Țintă, RIR, încălzire, opțiuni (telefon) ---------- */
     async () => {
       const p = await open(360, 780);
-      await p.test('A1 Lista de zile: obiectiv săptămânal și ziua următoare', async () => {
-        const t = (await p.textContent('.coach-strip')).replace(/\s+/g, ' ');
+      await p.test('A1 Pagina Antrenament: săptămâna, obiectivul și ziua următoare', async () => {
+        const t = (s) => p.$eval(s, (e) => e.textContent.replace(/\s+/g, ' ').trim());
         const tag = await p.$$eval('.tpl-card .tpl-active-tag', (a) => a.map((x) => x.closest('.tpl-card').dataset.id));
-        assert(/Săptămâna asta: \d\/3/.test(t) && /Urmează: /.test(t) && tag.length === 1, t + J(tag));
-        return `„${t.trim().slice(0, 90)}…”, etichetă pe: ${tag[0]}`;
+        const hero = await p.$eval('.hero', (e) => ({ name: e.querySelector('.hero-title').textContent, id: e.querySelector('[data-action="start-template"]').dataset.id, stats: e.querySelector('.hero-stats').textContent.replace(/\s+/g, ' ').trim(), fig: e.querySelectorAll('.bm-m').length }));
+        const week = await p.evaluate(() => { const K = GymCoach; const U = GymStats.util; const s = GymApp.state; return { g: K.weekGoal(s.workouts, s.settings.weekGoal, U.today()), days: K.weekDays(s.workouts, U.today()).filter((d) => d.workouts.length).length }; });
+        const done = await p.$$eval('.day.is-done', (a) => a.length);
+        assert(await t('.week-title') === `${week.g.count} din 3 antrenamente` && done === week.days && tag.length === 1 && tag[0] === hero.id && /^[67] exerciții ≈ \d+ minute/.test(hero.stats) && hero.fig > 8, J({ hero, week, done, tag, title: await t('.week-title') }));
+        return `„${await t('.week-title')}”; urmează ${hero.name}: ${hero.stats}`;
+      });
+      await p.test('A1b Obiectivul se schimbă din pagină; antrenamentele în plus se numără', async () => {
+        await p.click('[data-action="goal-edit"]'); await p.click('[data-action="goal-set"][data-v="4"]');
+        const a = await p.$eval('.week-title', (e) => e.textContent);
+        const st = await p.evaluate(() => ({ goal: GymApp.state.settings.weekGoal, modal: !!document.querySelector('#modal-backdrop') }));
+        // 5 antrenamente săptămâna asta, dintre care două azi
+        const b = await p.evaluate(() => {
+          const U = GymStats.util; const s = GymApp.state; const keep = JSON.stringify(s.workouts); const mon = GymCoach.weekStart(U.today());
+          s.workouts = s.workouts.filter((w) => w.date < mon); const src = JSON.parse(keep)[0];
+          for (let i = 0; i < 5; i++) s.workouts.push(Object.assign(JSON.parse(JSON.stringify(src)), { id: 'plus' + i, date: i < 2 ? U.today() : mon }));
+          document.querySelector('[data-action="goal-edit"]').click(); document.querySelector('[data-action="goal-set"][data-v="4"]').click();
+          const out = { t: document.querySelector('.week-title').textContent, sub: document.querySelector('.week-sub').textContent, pct: document.querySelector('.ring-num').textContent, full: !!document.querySelector('.week-ring.is-full') };
+          s.workouts = JSON.parse(keep); s.settings.weekGoal = 3; return out;
+        });
+        await p.evaluate(() => GymStorage.saveNow(GymApp.state)); await p.reload(); await p.waitForSelector('.tpl-card');
+        assert(/ din 4 antrenamente/.test(a) && st.goal === 4 && !st.modal && b.t === '5 din 4 antrenamente' && /depășit cu 1/.test(b.sub) && b.pct === '125%' && b.full, J([a, st, b]));
+        return `${b.t}, ${b.pct}: „${b.sub}”`;
       });
       await start(p, 'legs');
       await p.test('A2 Ținta: „Folosește” completează doar căsuțele goale', async () => {
@@ -329,10 +349,10 @@ const J = (v) => JSON.stringify(v);
       await p.test('E5 Săptămână de descărcare: ținta scade 10% și jumătate din serii; se poate opri', async () => {
         await p.click('.tab[data-tab="settings"]'); await p.click('.switch:has([data-setting="target"])');
         await p.click('#coach-card [data-action="deload-start"]'); await p.click('[data-action="modal-confirm"]');
-        await p.click('.tab[data-tab="log"]'); await p.waitForSelector('.target-line');
+        await p.click('.tab[data-tab="log"]'); await p.waitForSelector('#view-log.is-active .target-line');
         const t = (await p.textContent('#ex-list [data-ex="0"] .target-line')).replace(/\s+/g, ' ').trim();
         await p.click('.tab[data-tab="settings"]'); await p.click('#coach-card [data-action="deload-stop"]');
-        await p.click('.tab[data-tab="log"]'); await p.waitForSelector('.target-line');
+        await p.click('.tab[data-tab="log"]'); await p.waitForSelector('#view-log.is-active .target-line');
         const t2 = (await p.textContent('#ex-list [data-ex="0"] .target-line')).replace(/\s+/g, ' ').trim();
         assert(/^Descărcare: S1: 110×12\s*\|\s*S2: 120×11 Folosește/.test(t) && /^Ținta de azi/.test(t2), t + ' | ' + t2); return t.slice(0, 60);
       });
@@ -348,6 +368,7 @@ const J = (v) => JSON.stringify(v);
         const a = await n(); await p.click('[data-action="history-more"]'); const b = await n();
         for (let i = 0; i < 6; i++) await p.click('.mc-head [data-dir="-1"]');
         await p.click('.mc-day.has-w'); await p.waitForSelector('.hist-card.is-flash'); const c = await n();
+        await p.waitForTimeout(1500); const seen = await p.$eval('.hist-card.is-flash', (e) => { const q = e.getBoundingClientRect(); return q.top < innerHeight - 80 && q.bottom > 80; }); assert(seen, 'cardul nu e pe ecran');
         assert(a === 40 && b === 80 && c > 80 && c % 40 === 0, [a, b, c].join()); return `${a} → ${b}; salt din calendar cu 6 luni înapoi → ${c} afișate`;
       });
       await p.context().close();
@@ -356,7 +377,7 @@ const J = (v) => JSON.stringify(v);
     async () => {
       const p = await open(390, 844, { empty: true });
       await p.test('F1 Fără istoric: nicio bandă, nicio țintă, nicio eroare', async () => {
-        const strip = await p.$('.coach-strip'); await start(p, 'chest'); const t = await p.$('.target-line');
+        const strip = await p.$('.coach-strip, .month, .repeat-row'); const h = await p.textContent('.hero-badge'); const w = await p.textContent('.week-title'); assert(h === 'Primul antrenament' && w === '0 din 3 antrenamente', h + w); await start(p, 'chest'); const t = await p.$('.target-line');
         await p.click(T(0, 'ex-options')); await p.click('[data-action="records-open"]'); const r = await p.textContent('.modal-body'); await p.click('[data-action="modal-close"]');
         assert(!strip && !t && /Încă nu ai serii/.test(r), r); return 'mesaj: „' + r.trim() + '”';
       });

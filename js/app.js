@@ -25,7 +25,7 @@
   const U = St.util;
   const { esc, num, fmtDate, isNum } = U;
 
-  const APP_VERSION = '2.1.2';
+  const APP_VERSION = '2.2.0';
   const BASE_TITLE = document.title;
   let state = null;
   let session = null;            // { mode: 'guest' } sau { mode: 'account', uid, email, name, username }
@@ -33,6 +33,7 @@
   let unlocked = false;          // aplicația e afișată doar după ce știm cine o folosește (invitat / cont verificat)
   let logRoute = 'picker';       // 'picker' (alegi ziua) sau 'session' (pagina antrenamentului), pe orice ecran
   let lastRoute = { tab: null, sub: '' };
+  let shownRoute = null;         // ce arată acum secțiunea Antrenament ('picker' / 'session'), pentru direcția animației
   const mqMobile = window.matchMedia('(max-width: 767px)');
   const isMobile = () => mqMobile.matches;
   let lastSaved = null;          // rezumatul ultimului antrenament salvat (banner)
@@ -119,14 +120,20 @@
   const NO_GROUP = { label: 'Fără grupă', color: '#64748b' };
   const groupOf = (exId) => D.GROUPS[exInfo(exId).group] || NO_GROUP;
   const tplById = (id) => state.templates.find((t) => t.id === id);
-  const tplColor = (id) => (tplById(id) || {}).color || '#7b8cff';
+  const tplColor = (id) => (tplById(id) || {}).color || '#8b7cff';
   const tplName = (w) => (tplById(w.templateId) || {}).name || w.title || 'Antrenament';
 
+  /* Secțiunile deja desenate cu datele de acum: la întoarcere se arată direct, fără redesenare.
+   * Orice schimbare de date le golește lista (commit / clearCaches). Ziua contează: „azi” se schimbă la miezul nopții. */
+  const fresh = new Map();       // tab → ziua în care a fost desenat
+  const REUSE = ['history', 'progress', 'body'];
+
   function commit() {
+    fresh.clear();
     S.scheduleSave(state);
     setSaveStatus('saving');
   }
-  function clearCaches() { cache.refs.clear(); cache.recs.clear(); cache.tgts.clear(); }
+  function clearCaches() { fresh.clear(); cache.refs.clear(); cache.recs.clear(); cache.tgts.clear(); }
 
   const isAccount = () => !!(session && session.mode === 'account');
 
@@ -163,6 +170,7 @@
 
   function go(tab) {
     const h = '#' + TABS[tab];
+    fresh.delete(tab);
     if (location.hash === h) setTab(tab);
     else location.hash = h; // → hashchange → onRoute → setTab
   }
@@ -205,7 +213,9 @@
   function setTab(tab) {
     if (!TABS[tab]) tab = 'log';
     if (!unlocked) return;
-    const changed = tab !== currentTab || tab === 'log';
+    const prev = currentTab;
+    const changed = tab !== prev || tab === 'log';
+    const y = window.scrollY;
     currentTab = tab;
     state.ui.tab = tab;
     $$('.tab').forEach((a) => {
@@ -213,13 +223,79 @@
       a.classList.toggle('is-active', on);
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
+    movePill();
+    if (slideEnd) slideEnd();
     $$('.view').forEach((v) => v.classList.toggle('is-active', v.dataset.view === tab));
-    render(tab);
-    if (changed) window.scrollTo(0, 0);
-    commit();
+    if (prev !== tab) ringAt = 0;
+    const order = Object.keys(TABS);
+    const route = tab === 'log' ? logRoute : null;
+    let dir = 0;                 // 1 = vine din dreapta, -1 = din stânga, 0 = fără animație
+    if (prev && prev !== tab) dir = order.indexOf(tab) > order.indexOf(prev) ? 1 : -1;
+    else if (route && shownRoute && route !== shownRoute) dir = route === 'session' ? 1 : -1;
+    if (calmMotion.matches || !Element.prototype.animate) dir = 0;
+    holdCharts = !!dir;
+    if (prev === tab || !REUSE.includes(tab) || fresh.get(tab) !== U.today()) render(tab);
+    if (changed) window.scrollTo({ top: 0, behavior: 'instant' });
+    if (dir) slideViews(prev !== tab ? $('#view-' + prev) : null, $('#view-' + tab), dir, y);
+    shownRoute = route || shownRoute;
+    S.scheduleSave(state);       // doar secțiunea aleasă; datele nu s-au schimbat
+    setSaveStatus('saving');
+  }
+
+  /* Pastila din bara de navigare alunecă sub secțiunea aleasă. */
+  function movePill() {
+    const nav = $('#tabs');
+    const on = $('.tab.is-active', nav);
+    if (!on || !on.offsetWidth) return;
+    nav.style.setProperty('--tx', on.offsetLeft + 'px');
+    nav.style.setProperty('--tw', on.offsetWidth + 'px');
+    if (!nav.classList.contains('is-ready')) requestAnimationFrame(() => requestAnimationFrame(() => nav.classList.add('is-ready')));
+  }
+
+  window.addEventListener('resize', movePill);
+  if (document.fonts) document.fonts.ready.then(movePill);
+
+  /* Trecerea între secțiuni: cea nouă alunecă din partea tab-ului ei, cea veche iese în același timp
+   * (nu mai rămâne ecranul gol între ele). Se animă doar transform + opacity. Secțiunea nouă e deja
+   * desenată și se poate atinge din prima clipă; o apăsare nouă oprește animația în curs. */
+  const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let slideEnd = null;
+  function slideViews(from, to, dir, y) {
+    const main = $('#main');
+    const dx = dir * (isMobile() ? 40 : 56);
+    main.classList.add('is-switching');
+    const runs = [];
+    if (from) {
+      from.style.top = parseFloat(getComputedStyle(main).paddingTop) - y + 'px';
+      from.classList.add('is-leaving');
+      runs.push(from.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translate3d(${-dx * 0.6}px,0,0)` }], { duration: 120, easing: 'ease-in', fill: 'forwards' }));
+    }
+    const enter = to.animate([{ opacity: 0, transform: `translate3d(${dx}px,0,0)` }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+    runs.push(enter);
+    slideEnd = () => {
+      slideEnd = null;
+      runs.forEach((r) => r.cancel());
+      main.classList.remove('is-switching');
+      if (from) { from.classList.remove('is-leaving'); from.style.top = ''; }
+      holdCharts = false;
+      if (chartQueue.length) requestAnimationFrame(nextChart);
+    };
+    enter.onfinish = () => { if (slideEnd) slideEnd(); };
+  }
+  /* Graficele sunt partea grea a unei secțiuni. Cât pagina alunecă așteaptă, apoi se desenează
+   * unul pe cadru; în rest (schimbi exercițiul, perioada…) se desenează pe loc. */
+  let holdCharts = false;
+  const chartQueue = [];
+  function drawChart(tab, fn) { if (holdCharts) chartQueue.push({ tab, fn }); else fn(); }
+  function nextChart() {
+    if (holdCharts || !chartQueue.length) return;
+    const job = chartQueue.shift();
+    if (job.tab === currentTab) job.fn(); else fresh.delete(job.tab);   // ai plecat deja: se desenează la întoarcere
+    if (chartQueue.length) requestAnimationFrame(nextChart);
   }
 
   function render(tab = currentTab) {
+    fresh.set(tab, U.today());
     if (tab === 'log') renderLog();
     else if (tab === 'history') renderHistory();
     else if (tab === 'progress') renderProgress();
@@ -270,20 +346,131 @@
       return;
     }
     nextTpl = K.nextTemplate(state.templates, state.workouts, exInfo, Date.now());
-    el.innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="h1">Antrenament nou</h1>
-          <p class="lead">Alege ziua de azi — exercițiile se încarcă automat, împreună cu ce ai ridicat data trecută.</p>
-        </div>
-        <button type="button" class="btn btn-sm" data-action="go" data-tab="settings" data-focus="templates-card">${icon('edit', 15)} Creează / editează șabloane</button>
+    const first = nextTpl ? tplById(nextTpl.id) : state.templates[0];
+    el.innerHTML = `<div class="home">
+      <div class="home-head">
+        <div class="home-hi">Salut${isAccount() && session.username ? ', ' + esc(session.username) : ''}!</div>
+        <h1 class="h1">Gata de antrenament?</h1>
+        <p class="lead">Construiește progresul, antrenament după antrenament.</p>
       </div>
       ${lastSaved && !d ? savedBannerHTML() : ''}
-      ${coachStripHTML()}
-      ${d ? continueCardHTML(d) : ''}
-      <div class="tpl-grid">${state.templates.map(tplCardHTML).join('')}</div>
-      ${d ? '' : emptyLogHTML()}`;
+      <div class="home-top">
+        ${weekHTML()}
+        ${d ? continueCardHTML(d) : first ? heroHTML(first) : ''}
+      </div>
+      ${deloadHTML()}
+      <div class="sect-head"><h2 class="h2">Antrenamentele tale</h2>
+        <button type="button" class="sect-link" title="Creează sau editează șabloane" data-action="go" data-tab="settings" data-focus="templates-card">${icon('edit', 15)} Editează</button></div>
+      ${state.templates.length ? `<div class="tpl-grid">${state.templates.map(tplCardHTML).join('')}</div>` : '<div class="card empty"><h3>Niciun șablon</h3><p>Creează unul: numele zilei și exercițiile ei.</p></div>'}
+      ${d ? '' : repeatHTML()}
+      ${monthHTML()}
+    </div>`;
     Fab.update();
+  }
+
+  /* ---------- Săptămâna aceasta: inel, zile, obiectiv ---------- */
+  const RING = 251.33;           // 2π × 40 (raza inelului)
+  let ringAt = 0;                // cât era umplut inelul ultima dată (0–1): animația pornește de acolo
+  const DOW = ['L', 'Ma', 'Mi', 'J', 'V', 'S', 'D'];
+  const DOW_LONG = ['luni', 'marți', 'miercuri', 'joi', 'vineri', 'sâmbătă', 'duminică'];
+  function weekText(g) {
+    if (g.extra) return `Obiectiv depășit cu ${g.extra}. Și ce faci în plus se numără.`;
+    if (!g.left) return 'Obiectiv atins! Ce mai faci de acum e în plus și se numără.';
+    const days = g.daysLeft === 1 ? 'azi e ultima zi' : `mai sunt ${g.daysLeft}\u00a0zile`;
+    return g.count ? `Mai ai ${g.left === 1 ? 'unul' : g.left} pentru obiectiv și ${days}.` : `Hai la primul, ${days} din săptămână!`;
+  }
+  function weekHTML() {
+    const today = U.today();
+    const g = K.weekGoal(state.workouts, state.settings.weekGoal, today);
+    const p = Math.min(1, g.count / g.goal);
+    const from = ringAt;
+    ringAt = p;
+    const days = K.weekDays(state.workouts, today).map((x, i) => {
+      const n = x.workouts.length;
+      const what = n ? x.workouts.map(tplName).join(', ') : x.isFuture ? 'urmează' : 'fără antrenament';
+      return `<li class="day ${n ? 'is-done' : ''} ${x.isToday ? 'is-today' : ''}" title="${esc(DOW_LONG[i] + ': ' + what)}"><span aria-hidden="true">${DOW[i]}</span><i aria-hidden="true">${n > 1 ? n : n ? icon('check', 16) : U.parseDate(x.date).getDate()}</i><span class="sr-only">${esc(DOW_LONG[i] + ': ' + what)}</span></li>`;
+    }).join('');
+    return `<section class="card week" aria-label="Săptămâna aceasta">
+      <div class="week-head"><span>Săptămâna aceasta</span>
+        <button type="button" class="week-goal" data-action="goal-edit" aria-label="Schimbă obiectivul săptămânal, acum ${g.goal}">Obiectiv: ${g.goal} ${icon('edit', 14)}</button></div>
+      <div class="week-main">
+        <div class="week-ring ${g.left ? '' : 'is-full'}" style="--from:${(RING * (1 - from)).toFixed(1)};--to:${(RING * (1 - p)).toFixed(1)}">
+          <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="bg" cx="50" cy="50" r="40"/><circle class="fg ${p ? '' : 'is-zero'}" cx="50" cy="50" r="40"/></svg>
+          <div class="ring-num ${g.count >= g.goal ? 'is-3' : ''}">${Math.round((g.count / g.goal) * 100)}%</div>
+        </div>
+        <div class="week-txt">
+          <div class="week-title">${g.count} din ${U.plural(g.goal, 'antrenament', 'antrenamente')}</div>
+          <div class="week-sub">${weekText(g)}</div>
+          ${g.streak > 1 ? `<div class="week-streak">${icon('flame', 15)} ${U.plural(g.streak, 'săptămână', 'săptămâni')} la rând</div>` : ''}
+        </div>
+      </div>
+      <ul class="days">${days}</ul>
+    </section>`;
+  }
+  function openGoalPicker() {
+    const now = state.settings.weekGoal;
+    openModal({
+      title: 'Obiectiv săptămânal', size: 'sm',
+      body: `<p class="leading-relaxed" style="margin:0;color:var(--text-2)">Câte antrenamente vrei să faci pe săptămână? Dacă faci mai multe, se numără toate.</p>
+        <div class="goal-pick">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<button type="button" class="${n === now ? 'is-on' : ''}" data-action="goal-set" data-v="${n}" aria-pressed="${n === now}" aria-label="${U.plural(n, 'antrenament', 'antrenamente')} pe săptămână">${n}</button>`).join('')}</div>`,
+    });
+  }
+  function setWeekGoal(n) {
+    state.settings.weekGoal = n;
+    commit();
+    toast(`Obiectiv: ${U.plural(n, 'antrenament', 'antrenamente')} pe săptămână.`, 'success');
+  }
+
+  /* ---------- Următorul antrenament ---------- */
+  /* Grupele lucrate de un șablon: una pe exercițiu (pentru desen) și fără dubluri (pentru text). */
+  function tplGroups(t) {
+    const all = t.items.map((it) => exInfo(it.exId).group).filter((g) => D.GROUPS[g]);
+    return { all, uniq: Array.from(new Set(all)) };
+  }
+  function heroHTML(t) {
+    const g = tplGroups(t);
+    const nx = nextTpl;
+    const mins = K.estimateMinutes(t, state.workouts, restFor);
+    const ago = nx && nx.date ? U.daysBetween(nx.date, U.today()) : null;
+    const when = ago === null ? '' : ago === 0 ? 'Făcut azi' : `Făcut acum ${U.plural(ago, 'zi', 'zile')}`;
+    const tired = nx ? nx.tired.map((k) => D.GROUPS[k].label.toLowerCase()).join(', ') : '';
+    return `<section class="hero" aria-label="Următorul antrenament">
+      <div class="hero-fig">${V.focusFigure(g.all, esc(t.color), true)}</div>
+      <span class="hero-badge">${nx || state.workouts.length ? 'Următorul antrenament' : 'Primul antrenament'}</span>
+      <h2 class="hero-title ${t.name.length > 12 ? 'is-long' : ''}">${esc(t.name)}</h2>
+      <p class="hero-groups">${esc(g.uniq.map((k) => D.GROUPS[k].label).join(' · ') || t.subtitle)}</p>
+      <ul class="hero-stats">
+        <li><b>${t.items.length}</b> ${t.items.length === 1 ? 'exercițiu' : 'exerciții'}</li>
+        ${mins ? `<li title="Estimat din antrenamentele tale"><b>≈ ${mins}</b> minute</li>` : ''}
+        ${g.uniq.length ? `<li><b>${g.uniq.length}</b> ${g.uniq.length === 1 ? 'grupă' : 'grupe'}</li>` : ''}
+      </ul>
+      ${nx ? `<p class="hero-state ${tired ? 'is-tired' : ''}"><span>${when ? when + ' · ' : ''}${tired ? 'încă obosit: ' + esc(tired) : when ? 'mușchii par refăcuți' : 'Mușchii par refăcuți'}</span></p>` : ''}
+      <button type="button" class="btn btn-primary btn-lg" data-action="start-template" data-id="${esc(t.id)}">Începe antrenamentul</button>
+    </section>`;
+  }
+
+  /* Săptămâna de descărcare: activă sau recomandată. */
+  function deloadHTML() {
+    if (!state.workouts.length) return '';
+    const dl = K.deloadAdvice(state.workouts, state.settings, U.today());
+    if (!dl.active && !dl.suggest) return '';
+    return `<div class="coach-strip"><div class="cs-item is-deload"><span class="cs-ico">${icon('moon', 17)}</span><div class="min-w-0">${dl.active
+      ? `<div class="cs-title">Săptămână de descărcare</div><div class="cs-sub">până pe ${fmtDate(dl.until)}: −10% greutate, jumătate din serii · <button type="button" class="link-btn" data-action="deload-stop">Oprește</button></div>`
+      : `<div class="cs-title">${dl.weeks} săptămâni fără pauză</div><div class="cs-sub">Poate e momentul unei săptămâni mai ușoare. <button type="button" class="link-btn" data-action="deload-start">Începe descărcarea</button></div>`}</div></div></div>`;
+  }
+
+  /* Luna aceasta: apare doar dacă există antrenamente în lună; durata, doar dacă a fost măsurată. */
+  function monthHTML() {
+    const m = St.monthSummary(state.workouts, U.today().slice(0, 7));
+    if (!m.count) return '';
+    const tile = (v, l) => `<div><div class="stat-v">${v}</div><div class="stat-l">${l}</div></div>`;
+    return `<div class="sect-head"><h2 class="h2">Luna aceasta</h2></div>
+      <div class="card month">
+        ${tile(m.count, `${m.count === 1 ? 'antrenament' : 'antrenamente'} în ${U.plural(m.days, 'zi', 'zile')}`)}
+        ${tile(m.volume >= 10000 ? num(m.volume / 1000, 1) + ' <small>tone</small>' : num(Math.round(m.volume)) + ' <small>kg</small>', 'ridicate în total')}
+        ${tile(m.prs, m.prs === 1 ? 'record nou' : 'recorduri noi')}
+        ${m.avgMin ? tile(m.avgMin + ' <small>min</small>', 'durata medie') : tile(m.sets, 'serii de lucru')}
+      </div>`;
   }
 
   /* Bara de sus a paginii de antrenament: înapoi la listă + progres. */
@@ -300,35 +487,36 @@
   function continueCardHTML(d) {
     const st = draftStats();
     const mins = draftMinutes(d);
-    return `<button type="button" class="continue-card" style="--c:${esc(tplColor(d.templateId))}" data-action="open-session">
-      <span class="cc-ico">${icon('dumbbell', 20)}</span>
-      <span class="cc-main"><span class="cc-title">Continuă: ${esc(d.title)}</span>
-        <span class="cc-sub">${d.editingId ? 'Editezi un antrenament salvat · ' : 'În lucru · '}${st.done}/${st.total} serii bifate${mins ? ' · ' + mins + ' min' : ''}</span></span>
-      <span class="cc-go">${icon('right', 18)}</span>
-    </button>`;
+    return `<section class="hero continue-card" data-action="open-session" aria-label="Antrenament în lucru">
+      <div class="hero-fig">${V.focusFigure(d.exercises.map((e) => exInfo(e.exId).group).filter((g) => D.GROUPS[g]), esc(tplColor(d.templateId)), true)}</div>
+      <span class="hero-badge">${d.editingId ? 'Editezi un antrenament salvat' : 'Antrenament în lucru'}</span>
+      <h2 class="hero-title ${d.title.length > 12 ? 'is-long' : ''}">${esc(d.title)}</h2>
+      <p class="hero-groups">${st.done}/${st.total} serii bifate${mins ? ' · ' + mins + ' min' : ''}</p>
+      <div class="hero-bar" style="--p:${st.total ? (st.done / st.total).toFixed(3) : 0}"><span></span></div>
+      <button type="button" class="btn btn-primary btn-lg" data-action="open-session">Continuă antrenamentul</button>
+    </section>`;
   }
 
   let nextTpl = null;            // șablonul propus ca „urmează” (calculat la fiecare afișare a listei)
   function tplCardHTML(t, i) {
     const last = St.sortedWorkouts(state.workouts).reverse().find((w) => w.templateId === t.id);
     const active = state.draft && state.draft.templateId === t.id;
-    return `<button type="button" class="tpl-card ${active ? 'is-active' : ''}" style="--c:${esc(t.color)}" data-action="start-template" data-id="${esc(t.id)}">
-      ${active ? '<span class="tpl-active-tag">În lucru</span>' : !state.draft && nextTpl && t.id === nextTpl.id ? '<span class="tpl-active-tag">Urmează</span>' : ''}
-      <span class="tpl-num">${i + 1}</span>
+    const next = !state.draft && nextTpl && t.id === nextTpl.id;
+    return `<button type="button" class="tpl-card ${active ? 'is-active' : ''} ${next ? 'is-next' : ''}" style="--c:${esc(t.color)}" data-action="start-template" data-id="${esc(t.id)}">
+      <span class="tpl-top"><span class="tpl-ico">${V.focusFigure(tplGroups(t).all, esc(t.color))}</span>
+        ${active ? '<span class="tpl-active-tag">În lucru</span>' : next ? '<span class="tpl-active-tag">Urmează</span>' : `<span class="tpl-num">${i + 1}</span>`}</span>
       <span class="tpl-name">${esc(t.name)}</span>
-      <span class="tpl-sub">${esc(t.subtitle)}</span>
-      <span class="tpl-meta"><span>${U.plural(t.items.length, 'exercițiu', 'exerciții')}</span><span>·</span><span>${last ? 'ultima dată ' + fmtDate(last.date) : 'încă nefolosit'}</span></span>
+      <span class="tpl-sub">${esc(t.subtitle.replace(/ \+ /g, ' · '))}</span>
+      <span class="tpl-meta"><span>${U.plural(t.items.length, 'exercițiu', 'exerciții')}</span><span title="${last ? 'Ultima dată' : ''}">${last ? fmtDate(last.date) : 'nou'}</span></span>
     </button>`;
   }
 
-  function emptyLogHTML() {
+  /* Repetă exact unul dintre ultimele 3 antrenamente. */
+  function repeatHTML() {
     const recent = St.sortedWorkouts(state.workouts).slice(-3).reverse();
-    return `<div class="card empty mt-5">
-      <div class="empty-ico">${icon('dumbbell', 28)}</div>
-      <h3>Alege o zi de antrenament</h3>
-      <p class="max-w-[520px] mx-auto">Apasă pe unul dintre șabloanele de mai sus. Tabelul se completează cu exercițiile zilei, iar în capul fiecărui exercițiu vezi exact ce ai de bătut.</p>
-      ${recent.length ? `<div class="flex flex-wrap justify-center gap-2 mt-5">${recent.map((w) => `<button type="button" class="chip" data-action="history-dup" data-id="${esc(w.id)}">${icon('copy', 13)} Repetă ${esc(tplName(w))} (${fmtDate(w.date)})</button>`).join('')}</div>` : ''}
-    </div>`;
+    if (!recent.length) return '<p class="lead">Apasă pe o zi: exercițiile ei se încarcă automat. De la al doilea antrenament vezi la fiecare exercițiu ce ai ridicat data trecută.</p>';
+    return `<div class="sect-head"><h2 class="h2">Repetă un antrenament</h2></div>
+      <div class="repeat-row">${recent.map((w) => `<button type="button" class="chip" data-action="history-dup" data-id="${esc(w.id)}">${icon('copy', 14)} ${esc(tplName(w))}, ${fmtDate(w.date)}</button>`).join('')}</div>`;
   }
 
   function savedBannerHTML() {
@@ -722,7 +910,7 @@
     fixSupersets(state.draft.exercises);
     commit();
     openSession();
-    window.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   async function startTemplate(id) {
@@ -1241,24 +1429,6 @@
   };
 
   /* ---------- Banda de sus: săptămâna, ziua următoare, descărcarea ---------- */
-  function coachStripHTML() {
-    if (!state.workouts.length) return '';
-    const today = U.today();
-    const g = K.weekGoal(state.workouts, state.settings.weekGoal, today);
-    const nx = nextTpl;
-    const dl = K.deloadAdvice(state.workouts, state.settings, today);
-    const dots = Array.from({ length: Math.max(g.goal, g.count) }, (_, i) => `<i class="${i < g.count ? 'is-on' : ''}"></i>`).join('');
-    const ago = nx && nx.date ? U.daysBetween(nx.date, today) : null;
-    return `<div class="coach-strip">
-      <div class="cs-item"><span class="cs-ico">${icon('calendar', 17)}</span><div class="min-w-0"><div class="cs-title">Săptămâna asta: ${g.count}/${g.goal} <span class="week-dots" aria-hidden="true">${dots}</span></div>
-        <div class="cs-sub">${g.left ? `încă ${U.plural(g.left, 'antrenament', 'antrenamente')}, mai ${g.daysLeft === 1 ? 'e 1 zi' : 'sunt ' + g.daysLeft + ' zile'}` : 'obiectiv atins'}${g.streak > 1 ? ` · <b class="t-gold">${U.plural(g.streak, 'săptămână', 'săptămâni')} la rând</b>` : ''}</div></div></div>
-      ${nx ? `<div class="cs-item"><span class="cs-ico">${icon('right', 17)}</span><div class="min-w-0"><div class="cs-title">Urmează: ${esc(nx.name)}</div>
-        <div class="cs-sub">${ago === null ? '' : ago === 0 ? 'făcut azi · ' : `făcut acum ${U.plural(ago, 'zi', 'zile')} · `}${nx.tired.length ? `<span class="t-same">încă obosit: ${nx.tired.map((k) => D.GROUPS[k].label.toLowerCase()).join(', ')}</span>` : 'grupele par refăcute'}</div></div></div>` : ''}
-      ${dl.active ? `<div class="cs-item is-deload"><span class="cs-ico">${icon('moon', 17)}</span><div class="min-w-0"><div class="cs-title">Săptămână de descărcare</div><div class="cs-sub">până pe ${fmtDate(dl.until)}: −10% greutate, jumătate din serii · <button type="button" class="link-btn" data-action="deload-stop">Oprește</button></div></div></div>`
-        : dl.suggest ? `<div class="cs-item is-deload"><span class="cs-ico">${icon('moon', 17)}</span><div class="min-w-0"><div class="cs-title">${dl.weeks} săptămâni fără pauză</div><div class="cs-sub">Poate e momentul unei săptămâni mai ușoare. <button type="button" class="link-btn" data-action="deload-start">Începe descărcarea</button></div></div></div>` : ''}
-    </div>`;
-  }
-
   /* =====================================================================
    * 2. CRONOMETRU DE PAUZĂ
    * ===================================================================== */
@@ -1477,6 +1647,7 @@
       if (i >= 0) { histLimit = Math.ceil((i + 1) / HIST_PAGE) * HIST_PAGE; renderHistory(); card = document.getElementById('hist-' + id); }
     }
     if (!card) return;
+    $('#view-history').classList.add('is-laid');              // înălțimile reale ale tuturor cardurilor, ca saltul să nimerească
     card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     card.classList.remove('is-flash');
     void card.offsetWidth; // repornește animația
@@ -1602,10 +1773,10 @@
 
     el.innerHTML = head + `
       <div class="kpi-grid">
-        ${kpiHTML('Antrenamente totale', String(k.total), `din ${fmtDate(k.first)} până pe ${fmtDate(k.last)}`, 'dumbbell', '#7b8cff')}
+        ${kpiHTML('Antrenamente totale', String(k.total), `din ${fmtDate(k.first)} până pe ${fmtDate(k.last)}`, 'dumbbell', '#8b7cff')}
         ${kpiHTML('Frecvență pe săptămână', num(k.perWeek, 1) + '<small>/ săpt.</small>', `ultimele 4 săpt.: ${U.plural(k.last4w, 'antrenament', 'antrenamente')}`, 'calendar', '#38bdf8')}
         ${kpiHTML(isCurMonth ? 'PR-uri doborâte luna aceasta' : 'PR-uri doborâte în ' + k.monthName, String(k.prMonth.length) + '<small>recorduri</small>', `${U.plural(k.prs.length, 'record', 'recorduri')} de la început`, 'trophy', '#fbbf24')}
-        ${kpiHTML('Cel mai mare progres', best ? esc(exInfo(best.exId).name) : '—', bestSub, 'flame', '#34d399', true)}
+        ${kpiHTML('Cel mai mare progres', best ? esc(exInfo(best.exId).name) : '—', bestSub, 'flame', '#32d6a0', true)}
       </div>
 
       <div class="grid lg:grid-cols-3 gap-4 mt-4 items-start">
@@ -1634,7 +1805,7 @@
 
   /* ---------- Harta mușchilor: refacere estimată / volum săptămânal ----------
    * Culorile (portocaliu / albastru / verde) se disting și cu daltonism; starea e scrisă și în listă. */
-  const MS = { warn: '#f59e0b', mid: '#5b6ee8', ok: '#34d399', none: '#2a3654' };
+  const MS = { warn: '#f59e0b', mid: '#5b6ee8', ok: '#32d6a0', none: '#39435f' };
   let volWeek = null;            // lunea săptămânii afișate la volum
   function renderMuscleCard() {
     const card = $('#muscle-card');
@@ -1777,8 +1948,8 @@
           return `<div class="pr-hist-row ${p.type === 'base' ? 'is-base' : ''}"><span class="pr-hist-date">${U.fmtDateYear(p.date)}</span><b class="num-font">${num(p.kg)} kg × ${p.reps}</b>${what}${gymTag}</div>`;
         }).join('')}</div>
       </div>`;
-    if (sum && metric === 'kg') C.renderProgress($('#chart-progress'), series);
-    else if (points.length) C.renderMetric($('#chart-progress'), points, metric);
+    if (sum && metric === 'kg') drawChart('progress', () => C.renderProgress($('#chart-progress'), series));
+    else if (points.length) drawChart('progress', () => C.renderMetric($('#chart-progress'), points, metric));
   }
 
   function cmpBadges(r) {
@@ -1891,7 +2062,7 @@
       </div>
       <div class="info-box">${insight}</div>
       ${notes.length ? `<div class="donut-notes">${notes.map((n) => `<p>${n}</p>`).join('')}</div>` : ''}`;
-    if (dist.total) C.renderDonut($('#chart-donut'), dist);
+    if (dist.total) drawChart('progress', () => C.renderDonut($('#chart-donut'), dist));
   }
 
   function renderWeeklyCard() {
@@ -1910,7 +2081,7 @@
       </div>
       <div class="chart-box h-[176px]"><canvas id="chart-weekly" role="img" aria-label="Antrenamente pe săptămână"></canvas></div>
       <div class="info-box">Ai fost la sală în <b>${active} din 10</b> săptămâni. Obiectivul tău e <b>${U.plural(goal, 'antrenament', 'antrenamente')}</b> pe săptămână — barele verzi arată săptămânile în care l-ai atins.${wg.best > 1 ? ` Cea mai lungă serie: <b>${U.plural(wg.best, 'săptămână', 'săptămâni')} la rând</b>.` : ''} <button type="button" class="link-btn" data-action="go" data-tab="settings" data-focus="coach-card">Schimbă obiectivul</button></div>`;
-    C.renderWeekly($('#chart-weekly'), weeks, goal);
+    drawChart('progress', () => C.renderWeekly($('#chart-weekly'), weeks, goal));
   }
 
   function prCardInner(prs) {
@@ -2022,7 +2193,7 @@
         </div>
         <div class="bmi-bar" aria-hidden="true">
           <span class="bmi-seg" style="flex:17.5;background:#60a5fa"></span>
-          <span class="bmi-seg" style="flex:32.5;background:#34d399"></span>
+          <span class="bmi-seg" style="flex:32.5;background:#32d6a0"></span>
           <span class="bmi-seg" style="flex:25;background:#fbbf24"></span>
           <span class="bmi-seg" style="flex:25;background:#f87171"></span>
           <span class="bmi-marker" style="left:${(b.pct * 100).toFixed(1)}%" data-v="${num(b.value, 1)}"></span>
@@ -2083,7 +2254,7 @@
       ${log.length ? `<details class="mt-3"><summary class="text-sm muted cursor-pointer select-none">Toate cântăririle (${log.length})</summary>
         <div class="weight-list mt-2">${log.slice().reverse().map((e) => `<div class="weight-row"><span>${U.fmtDateLong(e.date)}</span><span class="flex items-center gap-2"><b>${num(e.kg)} kg</b><button type="button" class="icon-btn xs danger" data-action="weight-delete" data-date="${e.date}" aria-label="Șterge cântărirea">${icon('x', 12)}</button></span></div>`).join('')}</div>
       </details>` : ''}`;
-    if (log.length) C.renderWeight($('#chart-weight'), log, state.profile.targetWeight);
+    if (log.length) drawChart('body', () => C.renderWeight($('#chart-weight'), log, state.profile.targetWeight));
   }
 
   /* Caseta "Greutate țintă": cât mai ai și când o atingi, în ritmul ultimelor 8 săptămâni. */
@@ -2147,7 +2318,7 @@
           <div class="weight-list mt-2">${log.slice().reverse().map((e) => `<div class="weight-row"><span>${U.fmtDateLong(e.date)}</span><span class="flex items-center gap-2 text-right"><span class="text-xs">${valuesTxt(e)}</span><button type="button" class="icon-btn xs danger" data-action="measure-delete" data-date="${e.date}" aria-label="Șterge măsurătorile din această zi">${icon('x', 12)}</button></span></div>`).join('')}</div>
         </details>`
         : `<div class="empty py-6">${icon('ruler', 26)}<p class="mt-2">Nicio măsurătoare încă. Completează câmpurile de mai sus și apasă „Salvează”.</p></div>`}`;
-    if (series.length) C.renderMeasure($('#chart-measure'), series, sel.label);
+    if (series.length) drawChart('body', () => C.renderMeasure($('#chart-measure'), series, sel.label));
   }
 
   /* Editorul listei de măsurători (adaugi / redenumești / scoți). Valorile vechi se păstrează. */
@@ -2254,7 +2425,7 @@
       ${sw('target', 'Ținta de azi', 'Propune kg și repetări la fiecare exercițiu: întâi crești repetările, apoi greutatea.')}
       ${sw('rir', 'RIR la fiecare serie', 'Câte repetări mai puteai face (0 = eșec). Opțional; ajută ținta și refacerea estimată.')}
       ${sw('wakeLock', 'Ecranul rămâne aprins', 'Cât ești pe pagina antrenamentului, după prima serie bifată. Consumă ceva mai multă baterie.')}
-      <div class="set-row"><div><div class="set-row-title">Obiectiv săptămânal</div><div class="set-row-sub">Câte zile de antrenament vrei pe săptămână.</div></div>
+      <div class="set-row"><div><div class="set-row-title">Obiectiv săptămânal</div><div class="set-row-sub">Câte antrenamente vrei pe săptămână. Cele în plus se numără și ele.</div></div>
         <select class="select select-sm w-auto" data-role="week-goal" aria-label="Antrenamente pe săptămână">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${n === s.weekGoal ? 'selected' : ''}>${n} pe săptămână</option>`).join('')}</select></div>
       <div class="set-row"><div><div class="set-row-title">Reper de volum pe grupă</div><div class="set-row-sub">Serii pe săptămână, folosit la harta mușchilor.</div></div>
         <div class="flex items-center gap-2"><input class="input input-sm num-center w-16" data-role="vol-min" inputmode="numeric" maxlength="2" value="${s.volMin}" aria-label="Minim serii pe săptămână"><span class="muted">–</span><input class="input input-sm num-center w-16" data-role="vol-max" inputmode="numeric" maxlength="2" value="${s.volMax}" aria-label="Maxim serii pe săptămână"></div></div>
@@ -2665,6 +2836,8 @@
 
     /* --- antrenament --- */
     'start-template': (el) => startTemplate(el.dataset.id),
+    'goal-edit': openGoalPicker,
+    'goal-set': (el) => { setWeekGoal(+el.dataset.v); closeModal(true); if (currentTab === 'log' && logRoute === 'picker') renderLog(); },
     'fill-last': (el) => {
       const c = ctxFrom(el);
       const ref = c && getRef(c.wex);
@@ -3186,8 +3359,12 @@
     Sync.stop();
     Timer.close();
     if (modalResolve || $('#modal-backdrop')) closeModal(false);
+    if (slideEnd) slideEnd();
+    fresh.clear();
+    chartQueue.length = 0;
     $$('.view').forEach((v) => { v.innerHTML = ''; v.classList.remove('is-active'); });
     currentTab = null;
+    shownRoute = null;
     lastSaved = null;
     Fab.update();
   }
@@ -3795,7 +3972,7 @@
     if (t.id === 'import-file') { handleImport(t.files[0]); return; }
     if (t.id === 'csv-file') { handleCsv(t.files[0]); return; }
     if (t.dataset.csvGroup) { const ex = csvDraft && csvDraft.res.newExercises.find((x) => x.id === t.dataset.csvGroup); if (ex) { csvDraft.groups[ex.id] = t.value; updateCsvButton(); } return; }
-    if (t.dataset.role === 'week-goal') { state.settings.weekGoal = +t.value; commit(); toast(`Obiectiv: ${t.value} pe săptămână.`, 'success'); return; }
+    if (t.dataset.role === 'week-goal') { setWeekGoal(+t.value); return; }
     if (t.dataset.role === 'vol-min' || t.dataset.role === 'vol-max') {
       const lo = U.parseNum($('[data-role="vol-min"]').value); const hi = U.parseNum($('[data-role="vol-max"]').value);
       if (!(Number.isInteger(lo) && Number.isInteger(hi) && lo >= 1 && hi <= 60 && lo < hi && lo <= 40)) { toast('Reperul trebuie să fie de forma 12–20 (minimul mai mic decât maximul).', 'warn'); return; }

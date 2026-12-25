@@ -15,15 +15,15 @@
 
   const instances = {};
   const COLORS = {
-    brand: '#7b8cff',
+    brand: '#8b7cff',
     gold: '#fbbf24',
-    text: '#94a3b8',
+    text: '#9ba4b8',
     grid: 'rgba(148, 163, 184, 0.10)',
     bar: 'rgba(148, 163, 184, 0.22)',
     barHover: 'rgba(148, 163, 184, 0.35)',
-    tooltipBg: 'rgba(10, 14, 23, 0.96)',
+    tooltipBg: 'rgba(11, 14, 25, 0.96)',
   };
-  const FONT = "'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  const FONT = "'Archivo', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 
   const ready = () => typeof global.Chart !== 'undefined';
   const U = () => global.GymStats.util;
@@ -40,7 +40,7 @@
     C.defaults.responsive = true;
     const tt = C.defaults.plugins.tooltip;
     tt.backgroundColor = COLORS.tooltipBg;
-    tt.borderColor = 'rgba(123, 140, 255, 0.35)';
+    tt.borderColor = 'rgba(139, 124, 255, 0.35)';
     tt.borderWidth = 1;
     tt.padding = 10;
     tt.cornerRadius = 10;
@@ -96,7 +96,7 @@
           ctx.font = '700 11px ' + FONT;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'bottom';
-          ctx.fillStyle = (ds.valueColors && ds.valueColors[j]) || '#e2e8f0';
+          ctx.fillStyle = (ds.valueColors && ds.valueColors[j]) || '#f4f5fa';
           ctx.fillText(txt, pt.x, pt.y - 10);
           ctx.restore();
         });
@@ -115,7 +115,7 @@
       const { ctx } = chart;
       ctx.save();
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#e7ecf5';
+      ctx.fillStyle = '#f4f5fa';
       ctx.font = '800 26px ' + FONT;
       ctx.textBaseline = 'alphabetic';
       ctx.fillText(opts.title, x, y + 4);
@@ -155,7 +155,7 @@
             yAxisID: 'y',
             order: 0,
             borderColor: COLORS.brand,
-            backgroundColor: gradient('123, 140, 255', 0.32),
+            backgroundColor: gradient('139, 124, 255', 0.32),
             fill: 'start',
             tension: 0.35,
             borderWidth: 3,
@@ -163,11 +163,11 @@
             pointHoverRadius: series.map((s) => (s.isPR ? 10 : 7)),
             pointStyle: series.map((s) => (s.isPR ? 'rectRot' : 'circle')),
             pointBackgroundColor: series.map((s) => (s.isPR ? COLORS.gold : COLORS.brand)),
-            pointBorderColor: '#0a0e17',
+            pointBorderColor: '#0b0e19',
             pointBorderWidth: 2,
             valueLabels: true,
             valueFormat: (v, j) => u.num(v) + ' kg × ' + series[j].topReps,
-            valueColors: series.map((s) => (s.isPR ? COLORS.gold : '#e2e8f0')),
+            valueColors: series.map((s) => (s.isPR ? COLORS.gold : '#f4f5fa')),
           },
           {
             type: 'bar',
@@ -240,7 +240,7 @@
         datasets: [{
           data: items.map((i) => i.sets),
           backgroundColor: items.map((i) => i.color),
-          borderColor: '#131a28',
+          borderColor: '#171c2c',
           borderWidth: 3,
           hoverOffset: 8,
           borderRadius: 6,
@@ -276,7 +276,7 @@
         datasets: [{
           label: 'Antrenamente',
           data: weeks.map((w) => w.count),
-          backgroundColor: weeks.map((w) => (w.count >= goal ? '#34d399' : w.count > 0 ? COLORS.brand : 'rgba(148,163,184,.18)')),
+          backgroundColor: weeks.map((w) => (w.count >= goal ? '#32d6a0' : w.count > 0 ? COLORS.brand : 'rgba(148,163,184,.18)')),
           borderRadius: 8,
           maxBarThickness: 28,
           minBarLength: 3,
@@ -316,7 +316,7 @@
       pointRadius: 4,
       pointHoverRadius: 7,
       pointBackgroundColor: o.color,
-      pointBorderColor: '#0a0e17',
+      pointBorderColor: '#0b0e19',
       pointBorderWidth: 2,
       valueLabels: points.length <= 14,
       valueFormat: (v) => u.num(v),
@@ -369,20 +369,20 @@
 
   function renderWeight(canvas, log, target) {
     return renderTrendLine('weight', canvas, log.map((e) => ({ date: e.date, value: e.kg })), {
-      label: 'Greutate corporală (kg)', unit: 'kg', color: '#34d399', rgb: '52, 211, 153', valueColor: '#a7f3d0', target,
+      label: 'Greutate corporală (kg)', unit: 'kg', color: '#32d6a0', rgb: '50, 214, 160', valueColor: '#a7f3d0', target,
     });
   }
 
   /* Evoluția 1RM estimat / a volumului: o singură serie, o singură axă (aceeași instanță ca graficul de greutate). */
   function renderMetric(canvas, points, metric) {
     return metric === 'e1rm'
-      ? renderTrendLine('progress', canvas, points, { label: '1RM estimat (kg)', unit: 'kg', color: '#a78bfa', rgb: '167, 139, 250', valueColor: '#ddd6fe' })
-      : renderTrendLine('progress', canvas, points, { label: 'Volum pe ședință (kg)', unit: 'kg', color: '#38bdf8', rgb: '56, 189, 248', valueColor: '#bae6fd' });
+      ? renderTrendLine('progress', canvas, points, { label: '1RM estimat (kg)', unit: 'kg', color: '#b7a9ff', rgb: '183, 169, 255', valueColor: '#ddd6fe' })
+      : renderTrendLine('progress', canvas, points, { label: 'Volum pe ședință (kg)', unit: 'kg', color: '#42bceb', rgb: '66, 188, 235', valueColor: '#bae6fd' });
   }
 
   function renderMeasure(canvas, series, label) {
     return renderTrendLine('measure', canvas, series, {
-      label: label + ' (cm)', unit: 'cm', color: '#38bdf8', rgb: '56, 189, 248', valueColor: '#bae6fd',
+      label: label + ' (cm)', unit: 'cm', color: '#42bceb', rgb: '66, 188, 235', valueColor: '#bae6fd',
     });
   }
 

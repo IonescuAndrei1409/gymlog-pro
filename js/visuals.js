@@ -51,6 +51,19 @@
     return `<svg class="body-map" viewBox="0 0 240 318" role="img" aria-label="${esc(aria)}">${figure(FRONT, fills, 60, 'față')}${figure(BACK, fills, 180, 'spate')}</svg>`;
   }
 
+  /* Desenul unui șablon: silueta decupată pe zona lucrată, cu mușchii vizați colorați.
+   * Partea (față / spate) și decupajul se aleg după grupe: [cheie, cheie, …], câte una pe exercițiu. */
+  const LOWER = new Set(['cvadriceps', 'femurali', 'fesieri', 'gambe', 'adductori', 'abductori']);
+  function focusFigure(groups, color, tall = false) {
+    const back = groups.filter((g) => BACK[g]).length > groups.filter((g) => FRONT[g]).length;
+    const low = groups.length ? groups.filter((g) => LOWER.has(g)).length / groups.length : 0.5;
+    const box = low >= 0.6 ? (tall ? '-62 118 124 184' : '-58 128 116 116') : low <= 0.4 ? (tall ? '-62 -4 124 164' : '-55 33 110 110') : '-60 -4 120 306';
+    const fills = {};
+    groups.forEach((g) => { fills[g] = { color }; });
+    const one = `<path class="bm-skin" d="${SKIN}"/>` + half(back ? BACK : FRONT, fills).replace(/<title>.*?<\/title>/g, '').replace(/ data-group="[^"]*"/g, '');
+    return `<svg viewBox="${box}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g>${one}</g><g transform="scale(-1,1)">${one}</g></svg>`;
+  }
+
   /* ---------- Imaginea cu rezumatul antrenamentului (1080 × 1350) ---------- */
   function roundRect(c, x, y, w, h, r) {
     c.beginPath();
@@ -68,35 +81,35 @@
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     const c = cv.getContext('2d');
-    const font = (w, s) => `${w} ${s}px Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
-    const color = /^#[0-9a-f]{3,8}$/i.test(o.color || '') ? o.color : '#7b8cff';
-    c.fillStyle = '#0a0e17'; c.fillRect(0, 0, W, H);
+    const font = (w, s) => `${w} ${s}px Archivo, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+    const color = /^#[0-9a-f]{3,8}$/i.test(o.color || '') ? o.color : '#8b7cff';
+    c.fillStyle = '#0b0e19'; c.fillRect(0, 0, W, H);
     const g = c.createRadialGradient(W * 0.85, 0, 0, W * 0.85, 0, 900);
-    g.addColorStop(0, color + '55'); g.addColorStop(1, 'rgba(10,14,23,0)');
+    g.addColorStop(0, color + '55'); g.addColorStop(1, 'rgba(11,14,25,0)');
     c.fillStyle = g; c.fillRect(0, 0, W, H);
 
     c.fillStyle = color; roundRect(c, P, P, 64, 64, 18); c.fill();
-    c.strokeStyle = '#0b1020'; c.lineWidth = 7; c.lineCap = 'round';
+    c.strokeStyle = '#0d0a24'; c.lineWidth = 7; c.lineCap = 'round';
     [[20, 20, 20, 44], [44, 20, 44, 44], [12, 26, 12, 38], [52, 26, 52, 38], [20, 32, 44, 32]].forEach(([a, b, d, e]) => { c.beginPath(); c.moveTo(P + a, P + b); c.lineTo(P + d, P + e); c.stroke(); });
-    c.fillStyle = '#e7ecf5'; c.font = font(800, 34); c.textBaseline = 'middle'; c.fillText('GymLog Pro', P + 84, P + 34);
+    c.fillStyle = '#f4f5fa'; c.font = font(800, 34); c.textBaseline = 'middle'; c.fillText('GymLog Pro', P + 84, P + 34);
     c.textBaseline = 'alphabetic';
 
     c.font = font(800, 78); c.fillText(fitText(c, o.title, W - 2 * P), P, 262);
-    c.fillStyle = '#94a3b8'; c.font = font(600, 36); c.fillText(o.date, P, 316);
+    c.fillStyle = '#9ba4b8'; c.font = font(600, 36); c.fillText(o.date, P, 316);
 
     const gap = 20; const bw = (W - 2 * P - gap * (o.stats.length - 1)) / o.stats.length;
     o.stats.forEach((s, i) => {
       const x = P + i * (bw + gap);
       c.fillStyle = 'rgba(29,40,64,0.75)'; roundRect(c, x, 366, bw, 150, 26); c.fill();
-      c.fillStyle = '#e7ecf5'; c.font = font(800, 52); c.fillText(fitText(c, s.v, bw - 48), x + 26, 442);
-      c.fillStyle = '#94a3b8'; c.font = font(600, 28); c.fillText(fitText(c, s.l, bw - 48), x + 26, 488);
+      c.fillStyle = '#f4f5fa'; c.font = font(800, 52); c.fillText(fitText(c, s.v, bw - 48), x + 26, 442);
+      c.fillStyle = '#9ba4b8'; c.font = font(600, 28); c.fillText(fitText(c, s.l, bw - 48), x + 26, 488);
     });
 
     let y = 596;
     o.rows.forEach((r) => {
       c.fillStyle = 'rgba(148,163,184,0.16)'; c.fillRect(P, y + 26, W - 2 * P, 2);
       c.font = font(800, 36); const vw = c.measureText(r.value).width;
-      c.fillStyle = '#e7ecf5'; c.fillText(r.value, W - P - vw, y);
+      c.fillStyle = '#f4f5fa'; c.fillText(r.value, W - P - vw, y);
       const tag = r.pr ? 'record' : '';
       let left = W - 2 * P - vw - 30;
       if (tag) {
@@ -108,11 +121,11 @@
       c.fillStyle = '#c6cfdf'; c.font = font(600, 34); c.fillText(fitText(c, r.name, left), P, y);
       y += 76;
     });
-    if (o.more) { c.fillStyle = '#94a3b8'; c.font = font(600, 30); c.fillText(o.more, P, y); }
-    c.fillStyle = '#7d889d'; c.font = font(600, 26); c.fillText('Jurnal de sală · GymLog Pro', P, H - 56);
+    if (o.more) { c.fillStyle = '#9ba4b8'; c.font = font(600, 30); c.fillText(o.more, P, y); }
+    c.fillStyle = '#9ba4b8'; c.font = font(600, 26); c.fillText('Jurnal de sală · GymLog Pro', P, H - 56);
     return cv;
   }
   const toBlob = (cv) => new Promise((ok, no) => cv.toBlob((b) => (b ? ok(b) : no(new Error('Imaginea nu a putut fi creată.'))), 'image/png'));
 
-  global.GymVisuals = { bodyMap, workoutCard, toBlob };
+  global.GymVisuals = { bodyMap, focusFigure, workoutCard, toBlob };
 })(window);

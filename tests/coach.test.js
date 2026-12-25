@@ -103,6 +103,28 @@ test('Obiectiv săptămânal: seria de săptămâni; săptămâna curentă nu o 
   const r = C.weekGoal(ws, 2, '2026-12-23');
   assert.equal(r.count, 1); assert.equal(r.streak, 2); assert.equal(r.left, 1); assert.equal(r.daysLeft, 5);
 });
+test('Obiectivul: se numără fiecare antrenament, și peste obiectiv, și două în aceeași zi', () => {
+  const ws = ['2026-12-21', '2026-12-22', '2026-12-22', '2026-12-24', '2026-12-25'].map((d) => W(d, [['bench', [[80, 8]]]]));
+  const r = C.weekGoal(ws, 4, '2026-12-25');
+  eq([r.count, r.left, r.extra], [5, 0, 1]);
+  const days = C.weekDays(ws, '2026-12-25');
+  eq(days.map((d) => d.workouts.length), [1, 2, 0, 1, 1, 0, 0]);
+  eq([days[0].date, days[6].date, days[4].isToday, days[5].isFuture], ['2026-12-21', '2026-12-27', true, true]);
+});
+test('Durata estimată: media ultimelor 3 măsurate, altfel din serii și pauze', () => {
+  const tpl = { id: 'a', items: [{ exId: 'bench' }, { exId: 'presa' }] };
+  const ws = [50, 60, 70, 80].map((m, i) => W('2026-12-0' + (i + 1), [['bench', [[80, 8]]]], { templateId: 'a', durationMin: m }));
+  assert.equal(C.estimateMinutes(tpl, ws, () => 90), 70);
+  // fără durate: 2 exerciții × (45 + 60 + 3 × (45 + 90)) = 1020 s → 15 min
+  assert.equal(C.estimateMinutes(tpl, [], () => 90), 15);
+  assert.equal(C.estimateMinutes({ id: 'b', items: [] }, ws, () => 90), null);
+});
+test('Rezumatul lunii: doar luna cerută; durata medie doar dacă a fost măsurată', () => {
+  const ws = [W('2026-11-30', [['bench', [[80, 8]]]], { durationMin: null }), W('2026-12-02', [['bench', [[80, 10]]]], { durationMin: 60 }), W('2026-12-02', [['presa', [[100, 10]]]], { durationMin: null }), W('2026-12-05', [['bench', [[90, 5]]]], { durationMin: 40 })];
+  const r = St.monthSummary(ws, '2026-12');
+  eq([r.count, r.days, r.sets, r.volume, r.avgMin], [3, 2, 3, 2250, 50]);
+  eq([St.monthSummary(ws, '2026-11').avgMin, St.monthSummary(ws, '2026-10').count], [null, 0]);
+});
 test('Ziua următoare: șablonul făcut cel mai demult', () => {
   const tpl = [['a', 'bench'], ['b', 'presa'], ['c', 'tractiuni']].map(([id, e]) => ({ id, name: id, items: [{ exId: e }] }));
   const ws = [W('2026-12-14', [['presa', [[100, 8]]]], { templateId: 'b' }), W('2026-12-16', [['tractiuni', [[0, 8]]]], { templateId: 'c' }), W('2026-12-18', [['bench', [[80, 8]]]], { templateId: 'a' })];

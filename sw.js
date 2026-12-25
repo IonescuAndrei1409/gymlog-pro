@@ -7,13 +7,15 @@
  *   • la instalare: salvează în cache toate fișierele aplicației
  *   • Tailwind / Chart.js din CDN → servite din copiile locale js/vendor/
  *   • fișierele proprii: răspuns imediat din cache + actualizare în fundal
- *   • fontul Inter (Google Fonts): păstrat în cache după prima încărcare
+ *   • fontul Archivo (Google Fonts): luat la instalare, păstrat apoi în cache
  *
  * La o versiune nouă a aplicației, crește VERSION: aplicația o preia și se reîncarcă singură
  * (vezi PWA.watchUpdates din js/app.js). tests/update.test.js verifică asta.
  * ===================================================================== */
-const VERSION = 'gymlog-v7';
-const FONTS = 'gymlog-fonts';
+const VERSION = 'gymlog-v8';
+const FONTS = 'gymlog-fonts-2';
+/* Același link ca în index.html. */
+const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap';
 
 const APP_SHELL = [
   './',
@@ -50,10 +52,24 @@ const CDN_TO_LOCAL = {
   'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-compat.js': './js/vendor/firebase-firestore-compat.js',
 };
 
+/* Fontul se ia din timp, ca să existe și fără internet. Dacă nu reușește (sau durează), aplicația
+ * se instalează oricum și folosește fontul sistemului până la următoarea deschidere cu internet. */
+async function precacheFonts() {
+  try {
+    const cache = await caches.open(FONTS);
+    const res = await fetch(FONT_CSS);
+    if (!res.ok) return;
+    await cache.put(FONT_CSS, res.clone());
+    const urls = (await res.text()).split('/* ').filter((b) => b.startsWith('latin')).map((b) => (b.match(/https:[^)]+/) || [])[0]).filter(Boolean);
+    await Promise.all(urls.map(async (url) => { const f = await fetch(url); if (f.ok) await cache.put(url, f); }));
+  } catch (e) { /* fără font */ }
+}
+
 self.addEventListener('install', (event) => {
   // cache: 'reload' → direct de pe server; altfel browserul ar putea pune fișiere vechi în versiunea nouă
   const fresh = APP_SHELL.map((url) => new Request(url, { cache: 'reload' }));
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(fresh)).then(() => self.skipWaiting()));
+  const fonts = Promise.race([precacheFonts(), new Promise((done) => setTimeout(done, 5000))]);
+  event.waitUntil(Promise.all([caches.open(VERSION).then((cache) => cache.addAll(fresh)), fonts]).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -102,8 +118,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Fontul Inter (opțional — fără el se folosește fontul sistemului)
+  // 3. Fontul (opțional — fără el se folosește fontul sistemului)
   if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
-    event.respondWith(staleWhileRevalidate(request, FONTS));
+    event.respondWith(staleWhileRevalidate(request, FONTS, { ignoreVary: true }));
   }
 });

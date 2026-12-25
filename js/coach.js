@@ -144,10 +144,12 @@
     workouts.forEach((w) => { if (days.has(w.date)) return; days.add(w.date); const k = weekStart(w.date); m.set(k, (m.get(k) || 0) + 1); });
     return m;
   }
-  /* Obiectivul săptămânal (zile de antrenament) și seria de săptămâni consecutive în care l-ai atins.
+  /* Obiectivul săptămânal și seria de săptămâni consecutive în care l-ai atins.
+   * Se numără FIECARE antrenament salvat, și cele peste obiectiv, și două în aceeași zi.
    * Săptămâna curentă, neterminată, nu întrerupe seria. */
   function weekGoal(workouts, goal, today) {
-    const m = weekCounts(workouts);
+    const m = new Map();
+    workouts.forEach((w) => { const x = weekStart(w.date); m.set(x, (m.get(x) || 0) + 1); });
     const cur = weekStart(today);
     const count = m.get(cur) || 0;
     let streak = count >= goal ? 1 : 0;
@@ -158,7 +160,32 @@
       run = prev && addDays(prev, 7) === k ? run + 1 : 1;
       prev = k; best = Math.max(best, run);
     });
-    return { count, goal, left: Math.max(0, goal - count), streak, best: Math.max(best, streak), daysLeft: 7 - ((U.parseDate(today).getDay() + 6) % 7) };
+    return { count, goal, left: Math.max(0, goal - count), extra: Math.max(0, count - goal), streak, best: Math.max(best, streak), daysLeft: 7 - ((U.parseDate(today).getDay() + 6) % 7) };
+  }
+
+  /* Cele 7 zile ale săptămânii curente (luni–duminică), cu antrenamentele din fiecare. */
+  function weekDays(workouts, today) {
+    const mon = weekStart(today);
+    return Array.from({ length: 7 }, (_, i) => {
+      const date = addDays(mon, i);
+      return { date, isToday: date === today, isFuture: date > today, workouts: workouts.filter((w) => w.date === date) };
+    });
+  }
+
+  /* Durata estimată a unui șablon (minute), doar din datele utilizatorului:
+   *   1. media ultimelor 3 durate măsurate la același șablon;
+   *   2. dacă nu există: seriile de data trecută (minim 3) + încălzirea × (45 s de lucru + pauza aleasă), rotunjit la 5. */
+  function estimateMinutes(tpl, workouts, restFor) {
+    if (!tpl.items.length) return null;
+    const done = St.sortedWorkouts(workouts).filter((w) => w.templateId === tpl.id);
+    const timed = done.filter((w) => w.durationMin > 0).slice(-3);
+    if (timed.length) return Math.round(timed.reduce((a, w) => a + w.durationMin, 0) / timed.length);
+    const last = done[done.length - 1];
+    const sec = tpl.items.reduce((a, it) => {
+      const prev = last && last.exercises.find((e) => e.exId === it.exId);
+      return a + 45 + 60 + Math.max(3, prev ? prev.sets.length : 0) * (45 + restFor(it.exId));
+    }, 0);
+    return Math.max(5, Math.round(sec / 300) * 5);
   }
 
   /* Când merită o săptămână de descărcare: antrenorii o programează de obicei la 4–6 săptămâni
@@ -579,7 +606,7 @@
   }
 
   global.GymCoach = {
-    prefsFor, knownWeights, nextWeight, targets, plateau, backOff, weekStart, weekGoal, deloadAdvice, warmupSteps, plates, repMaxTable,
+    prefsFor, knownWeights, nextWeight, targets, plateau, backOff, weekStart, weekGoal, weekDays, estimateMinutes, deloadAdvice, warmupSteps, plates, repMaxTable,
     records, extraRecords, goalProgress, volumeByGroup, volumeZone, recovery, nextTemplate, alternatives,
     toCSV, exportCSV, exportStrongCSV, parseCSV, importCSV, matchExercise,
     STEP_OPTIONS, DELOAD_WEEKS, PLATEAU_SESSIONS,

@@ -90,7 +90,7 @@ async function fitReport(page) {
         }
         return out;
       });
-      const bad = samples.filter((x) => x.n !== 1 || x.op < 1 || x.views > 0 || !/rgb\(10, 14, 23\)/.test(x.bg));
+      const bad = samples.filter((x) => x.n !== 1 || x.op < 1 || x.views > 0 || !/rgb\(11, 14, 25\)/.test(x.bg));
       assert(!bad.length, bad.length + ' cadre problematice: ' + JSON.stringify(bad[0]));
       return samples.length + ' cadre verificate: un singur ecran, opac (opacitate 1, fundal rgb(10,14,23)), 0 caractere dedesubt';
     });
@@ -498,6 +498,81 @@ async function fitReport(page) {
       return `script executat: nu; stiluri injectate: ${r.css}; ID „a/b/../c” → ${r.id}; culoare → ${r.color}; 1e9 kg → respins`;
     });
     await p3.context().close();
+  }
+
+  /* ---------------- 7. Pagina Antrenament (2.2) și trecerea între secțiuni ---------------- */
+  {
+    const p4 = await newPage(browser, { width: 390, height: 844 }, () => {
+      localStorage.setItem('gymlog-pro/session', JSON.stringify({ mode: 'guest' }));
+      const wait = setInterval(() => {               // datele demo, mutate în ultimele săptămâni
+        if (!window.GymData || !window.GymStats) return;
+        clearInterval(wait);
+        if (localStorage.getItem('gymlog-pro/v1')) return;
+        const U = GymStats.util; const d = GymData.createDemoState(); const last = d.workouts.map((w) => w.date).sort().pop(); const sh = U.daysBetween(last, U.today()) - 1;
+        d.workouts.forEach((w) => { w.date = U.addDays(w.date, sh); }); localStorage.setItem('gymlog-pro/v1', JSON.stringify(d));
+      }, 1);
+    });
+    await p4.goto(URL); await p4.waitForSelector('.tpl-card'); await p4.reload(); await p4.waitForSelector('.tpl-card');
+    await test('7.1 Pagina Antrenament încape la 320–1920 px: nimic ieșit din ecran, butoane destul de mari', async () => {
+      const out = [];
+      for (const w of [320, 360, 390, 412, 600, 768, 1024, 1920]) {
+        await p4.setViewportSize({ width: w, height: 844 }); await p4.waitForTimeout(120);
+        const r = await p4.evaluate(() => {
+          const cut = [...document.querySelectorAll('#view-log .hero-title, #view-log .week-title, #view-log .tpl-name, #view-log .stat-v, .tab span')].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map((e) => e.textContent);
+          const h = (s) => Math.round(document.querySelector(s).getBoundingClientRect().height);
+          return { over: document.documentElement.scrollWidth - innerWidth, cut, start: h('.hero .btn-lg'), card: h('.tpl-card'), cards: document.querySelectorAll('.tpl-card').length };
+        });
+        if (r.over > 0 || r.cut.length || r.start < 48 || r.card < 100 || r.cards !== 4) out.push(w + 'px ' + JSON.stringify(r));
+      }
+      await p4.setViewportSize({ width: 390, height: 844 });
+      assert(!out.length, out.join('; ')); return '8 lățimi';
+    });
+    await test('7.2 Trecerea între secțiuni: vechea iese cât intră noua, fără ecran gol și fără derulare', async () => {
+      await p4.evaluate(() => window.scrollTo({ top: 300, behavior: 'instant' }));
+      const f = await p4.evaluate(() => new Promise((done) => {
+        const out = []; const t0 = performance.now();
+        document.querySelector('.tab[data-tab="history"]').click();
+        const tick = () => {
+          const op = (id) => { const e = document.getElementById(id); return e.offsetParent === null && getComputedStyle(e).display === 'none' ? 0 : +getComputedStyle(e).opacity; };
+          out.push({ t: Math.round(performance.now() - t0), a: op('view-log'), b: op('view-history'), y: Math.round(scrollY), over: document.documentElement.scrollWidth - innerWidth, on: document.querySelector('.tab.is-active').dataset.tab });
+          if (performance.now() - t0 < 600) requestAnimationFrame(tick); else done(out);
+        };
+        requestAnimationFrame(tick);
+      }));
+      const moving = f.filter((x) => x.on === 'history');
+      const both = moving.filter((x) => x.a > 0 && x.b > 0).length;
+      const empty = moving.filter((x) => x.a + x.b < 0.15).length;
+      const end = moving.find((x) => x.a === 0 && x.b === 1);
+      const left = await p4.evaluate(() => ({ leaving: document.querySelectorAll('.is-leaving, .is-switching').length, top: document.querySelector('#view-log').style.top, vis: [...document.querySelectorAll('.view')].filter((v) => getComputedStyle(v).display !== 'none').length }));
+      assert(both >= 2 && empty <= 1 && end && moving.every((x) => x.y === 0 && x.over <= 0) && !left.leaving && !left.top && left.vis === 1, JSON.stringify({ both, empty, end, left, first: moving.slice(0, 4) }));
+      return `${both} cadre cu ambele pagini, gata în ${end.t - moving[0].t} ms de la prima mișcare`;
+    });
+    await test('7.3 Apăsări rapide pe toate secțiunile: rămâne doar ultima, cu graficele desenate', async () => {
+      await p4.evaluate(async () => { for (const t of ['progress', 'body', 'settings', 'log', 'body', 'progress']) { document.querySelector(`.tab[data-tab="${t}"]`).click(); await new Promise((k) => setTimeout(k, 45)); } });
+      await p4.waitForTimeout(900);
+      const r = await p4.evaluate(() => {
+        const px = (id) => { const c = document.getElementById(id); if (!c || !c.width) return 0; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n += 1; return n; };
+        const on = document.querySelector('.tab.is-active'); const pill = document.querySelector('.tab-pill').getBoundingClientRect(); const a = on.getBoundingClientRect();
+        return { vis: [...document.querySelectorAll('.view')].filter((v) => getComputedStyle(v).display !== 'none').map((v) => v.id), tab: on.dataset.tab, pill: Math.abs(pill.left - a.left) < 1.5, ch: ['chart-progress', 'chart-donut', 'chart-weekly'].map(px), left: document.querySelectorAll('.is-leaving, .is-switching').length };
+      });
+      assert(r.vis.join() === 'view-progress' && r.tab === 'progress' && r.pill && r.ch.every((x) => x > 200) && !r.left, JSON.stringify(r));
+      return `grafice: ${r.ch.join(' / ')} pixeli desenați`;
+    });
+    await test('7.4 O secțiune neschimbată se arată direct; după un antrenament nou se redesenează', async () => {
+      const go = async (t) => { await p4.click(`.tab[data-tab="${t}"]`); await p4.waitForTimeout(350); };
+      await go('history'); await p4.evaluate(() => { document.querySelector('#view-history').firstElementChild.dataset.semn = '1'; });
+      await go('body'); await go('history');
+      const kept = await p4.evaluate(() => !!document.querySelector('#view-history [data-semn]'));
+      const n0 = await p4.$$eval('.hist-card', (a) => a.length);
+      await go('log'); await p4.click('.hero [data-action="start-template"]'); await p4.waitForSelector('#ex-list');
+      await p4.fill(S(0, 0, 'kg'), '50'); await p4.fill(S(0, 0, 'reps'), '10'); await p4.click('#ex-list [data-ex="0"] [data-set="0"] [data-action="done"]');
+      await p4.click('[data-action="save-workout"]');
+      await p4.waitForSelector('.saved-banner'); const w = await p4.textContent('.week-title');
+      await go('history');
+      const r = await p4.evaluate(() => ({ n: document.querySelectorAll('.hist-card').length, semn: !!document.querySelector('#view-history [data-semn]') }));
+      assert(kept && !r.semn && r.n === n0 + 1, JSON.stringify([kept, n0, r])); return `${n0} → ${r.n} antrenamente în Istoric; săptămâna: ${w}`;
+    });
+    await p4.context().close();
   }
 
   await test('6.1 Fără erori în consolă pe parcursul testelor', async () => {

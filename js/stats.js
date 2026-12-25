@@ -22,6 +22,7 @@
   const pad = (n) => String(n).padStart(2, '0');
 
   /* =================== Utilitare =================== */
+  const NUM_FMT = {};
   const util = {
     isNum: (v) => typeof v === 'number' && Number.isFinite(v),
     parseNum(str) {
@@ -43,7 +44,8 @@
     monthLabel(iso) { const d = util.parseDate(iso); return MONTHS_LONG[d.getMonth()] + ' ' + d.getFullYear(); },
     num(n, frac = 1) {
       if (!util.isNum(n)) return '–';
-      return n.toLocaleString('ro-RO', { maximumFractionDigits: frac });
+      if (!NUM_FMT[frac]) NUM_FMT[frac] = new Intl.NumberFormat('ro-RO', { maximumFractionDigits: frac });   // refolosit: crearea lui e lentă
+      return NUM_FMT[frac].format(n);
     },
     signed(n, frac = 1) { return (n > 0 ? '+' : n < 0 ? '−' : '') + util.num(Math.abs(n), frac); },
     pair(kg, reps) { return util.num(kg) + '×' + reps; },
@@ -359,6 +361,20 @@
     };
   }
 
+  /* Rezumatul unei luni ('YYYY-MM'). avgMin = null dacă niciun antrenament nu are durata măsurată. */
+  function monthSummary(workouts, month) {
+    const ws = workouts.filter((w) => w.date.startsWith(month));
+    const timed = ws.filter((w) => w.durationMin > 0);
+    return {
+      count: ws.length,
+      days: new Set(ws.map((w) => w.date)).size,
+      sets: ws.reduce((a, w) => a + workoutSetCount(w), 0),
+      volume: ws.reduce((a, w) => a + workoutVolume(w), 0),
+      prs: detectPRs(workouts).filter((p) => p.date.startsWith(month)).length,
+      avgMin: timed.length ? Math.round(timed.reduce((a, w) => a + w.durationMin, 0) / timed.length) : null,
+    };
+  }
+
   /* Distribuția seriilor de lucru pe grupe musculare.
    * opts:
    *   range   – 'last' (ultimul antrenament) | număr de zile (7 / 30 / 90) | 0 (tot istoricul)
@@ -445,7 +461,7 @@
     const v = kg / Math.pow(heightCm / 100, 2);
     let cat;
     if (v < 18.5) cat = { key: 'under', label: 'Subponderal', color: '#60a5fa' };
-    else if (v < 25) cat = { key: 'normal', label: 'Normal', color: '#34d399' };
+    else if (v < 25) cat = { key: 'normal', label: 'Normal', color: '#32d6a0' };
     else if (v < 30) cat = { key: 'over', label: 'Supraponderal / masă musculară', color: '#fbbf24' };
     else cat = { key: 'obese', label: 'Obezitate', color: '#f87171' };
     return { value: round(v, 1), cat, pct: util.clamp((v - 15) / 20, 0, 1) };
@@ -539,7 +555,7 @@
     workoutVolume, workoutSetCount, sortedWorkouts, buildIndex,
     detectPRs, recordFor, lastReference, lastGymFor, compareSets, compareWorkout,
     gymsFor, progressSeries, progressSummary, biggestProgress, kpis,
-    groupDistribution, weeklyCounts,
+    monthSummary, groupDistribution, weeklyCounts,
     bmi, calories, weightTrend,
     prHistory, targetEta, measureSeries,
   };
